@@ -1393,6 +1393,15 @@ def test_download_point_cloud_rejects_unchanged_viax_announcement_without_ack(
 def test_download_point_cloud_rejects_unchanged_signable_stable_announcement(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # Let the mocked reads finish regardless of runner scheduling.
+    elapsed = 0.0
+    monkeypatch.setattr(client_module.time, "monotonic", lambda: elapsed)
+
+    def advance(seconds: float) -> None:
+        nonlocal elapsed
+        elapsed += seconds
+
+    monkeypatch.setattr(client_module.time, "sleep", advance)
     client = _client()
     responses = iter(
         [

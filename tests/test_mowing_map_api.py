@@ -19,6 +19,9 @@ from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.mowing_map imp
     MowingMapScene,
 )
 from custom_components.dreame_lawn_mower.georeference import Georeference
+from custom_components.dreame_lawn_mower.runtime_cache import (
+    DreameLawnMowerRuntimeTelemetryCache,
+)
 from tests.runtime_fixtures import runtime_hass
 
 from .test_georeference import REFERENCE, _stored
@@ -500,5 +503,27 @@ def test_scene_json_shares_only_validated_local_marker(
         assert payload["marker_image_path"] == expected
         if configured:
             hass.async_add_executor_job.assert_awaited_once()
+
+    asyncio.run(run())
+
+
+def test_scene_json_rechecks_mission_when_marker_lookup_yields(monkeypatch, tmp_path):
+    async def run():
+        hass, coordinator, api = environment(AsyncMock(return_value=scene()))
+        cache = DreameLawnMowerRuntimeTelemetryCache()
+        coordinator.runtime_telemetry_cache = cache
+        hass.config = SimpleNamespace(path=lambda name: str(tmp_path / name))
+        coordinator.entry.options[CONF_MAP_MARKER_IMAGE] = "mower/marker.png"
+        coordinator.client.mowing_map_runtime_overlay = Mock(return_value={})
+        monkeypatch.setattr(api, "authorize", lambda request, entry: coordinator)
+
+        async def marker_lookup(*args):
+            cache.begin_new_session()
+            return "/local/mower/marker.png"
+
+        hass.async_add_executor_job = marker_lookup
+        with pytest.raises(web.HTTPConflict):
+            await module.MowingMapView(api).get({}, "entry")
+        coordinator.client.mowing_map_runtime_overlay.assert_not_called()
 
     asyncio.run(run())

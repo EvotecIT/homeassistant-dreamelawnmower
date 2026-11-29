@@ -16,6 +16,7 @@ from .position_tracking import (
     POSITION_MAX_AGE_SECONDS,
     position_at_charger,
     position_timestamp,
+    snapshot_is_docked,
 )
 
 # A same-mission trail survives a recharge, which can last hours. The mission
@@ -340,6 +341,43 @@ class _DreameLawnMowerClientTrackingMixin(_DreameLawnMowerClientTransport):
             return ()
         return checkpoint.segments
 
+    def _paused_resumable_mission(self) -> bool:
+        snapshot = self._latest_snapshot
+        activity = getattr(snapshot, "activity", None)
+        # Legacy task properties mark every unfinished task as resumable.
+        return bool(
+            snapshot is not None
+            and getattr(snapshot, "available", False)
+            and getattr(snapshot, "mowing_session_active", None) is True
+            and getattr(snapshot, "task_resumable", None) is True
+            and activity not in {"mowing", "returning"}
+            and (
+                activity == "paused"
+                or getattr(snapshot, "task_status", None) == "paused"
+                or snapshot_is_docked(snapshot)
+            )
+        )
+
+    def _paused_trail_for_display(
+        self, map_index: int, geometry: str,
+    ) -> tuple[tuple[tuple[int, int], ...], ...]:
+        """Read a paused mission's observed trail without renewing its lifetime."""
+        checkpoint = self._runtime_trail_checkpoint
+        if (
+            not self._paused_resumable_mission()
+            or checkpoint is None
+            or checkpoint.mission_generation is None
+            or checkpoint.mission_generation != self._runtime_mission_generation
+            or checkpoint.map_index != map_index
+            or checkpoint.geometry != geometry
+            or getattr(self._latest_snapshot, "mission_task_id", None)
+            not in (None, checkpoint.task_id)
+            or not 0 <= datetime.now(UTC).timestamp() - checkpoint.suspended_at
+            <= TRAIL_MISSION_MAX_AGE_SECONDS
+        ):
+            return ()
+        return checkpoint.segments
+
     def _restore_runtime_trail(self, map_index: int, geometry: str) -> None:
         """Recover history only with fresh telemetry in its original context."""
         checkpoint = self._runtime_trail_checkpoint
@@ -493,7 +531,7 @@ class _DreameLawnMowerClientTrackingMixin(_DreameLawnMowerClientTransport):
         the same mission, task and frame resume.
         """
         with self._runtime_geometry_lock:
-            if active and mission_generation is not None:
+            if mission_generation is not None:
                 if (
                     self._runtime_mission_generation is not None
                     and self._runtime_mission_generation != mission_generation

@@ -539,3 +539,61 @@ def test_long_joined_segment_keeps_its_newest_points():
     bounded = bounded_runtime_trail(windows)
     assert len(bounded) == 1
     assert bounded[0] == line[-MAX_TRAIL_POINTS:]
+
+
+def test_active_legacy_mission_clears_camera_trail_with_stale_position():
+    client = tracked_client()
+    assert client._sync_get_vector_map_details()["runtime_track_point_count"] == 3
+    client._latest_snapshot = SimpleNamespace(
+        available=True, activity="mowing", mowing=True,
+        mowing_session_active=True, task_resumable=True,
+        task_status_source="fresh_legacy_properties",
+    )
+
+    tracker = import_module(type(client._position_tracker).__module__)
+    with patch.object(tracker, "datetime") as clock:
+        clock.now.return_value = datetime.now(UTC) + timedelta(minutes=2)
+        details = client._sync_get_vector_map_details()
+
+    assert details["position_status"] == "last_known"
+    assert details["has_live_path"] is False
+    assert "runtime_track_point_count" not in details
+
+
+def test_resumable_docked_mission_keeps_its_observed_route():
+    client = tracked_client()
+    _label_mission(client, 7)
+    scene = _scene(client)
+    initial = client.mowing_map_runtime_overlay(scene)["trail"]
+    assert sum(map(len, initial)) == 3
+
+    client._latest_snapshot = SimpleNamespace(
+        available=True, docked=True, activity="docked", state="charging",
+        mowing_session_active=True, task_resumable=True,
+    )
+    client.update_runtime_live_tracking(None, active=False, mission_generation=7)
+    paused = client.mowing_map_runtime_overlay(scene)
+    assert paused["trail"] == initial
+    assert paused["trail_status"] == "paused"
+    assert paused["coverage_available"] is False
+    assert client._sync_get_vector_map_details()["runtime_track_point_count"] == 3
+
+    client._latest_snapshot.mowing_session_active = False
+    assert not client.mowing_map_runtime_overlay(scene)["trail"]
+    client._latest_snapshot.mowing_session_active = True
+    client.update_runtime_live_tracking(None, active=False, mission_generation=8)
+    assert not client.mowing_map_runtime_overlay(scene)["trail"]
+
+
+def test_app_fallback_does_not_bind_a_batch_path_without_batch_geometry():
+    client = tracked_client()
+    client._sync_get_vector_map_batch_data = lambda: {"M_PATH.0": "[[10,10],[20,20]]"}
+    client._latest_snapshot = SimpleNamespace(
+        available=True, docked=True, activity="docked",
+        mowing_session_active=True, task_resumable=True,
+    )
+    client.update_runtime_live_tracking(None, active=False)
+    scene = _scene(client)
+    overlay = client.mowing_map_runtime_overlay(scene)
+    assert not overlay["trail"]
+    assert not overlay.get("reported_trail")

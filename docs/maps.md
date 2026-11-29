@@ -118,8 +118,10 @@ fresh mower position while keeping battery and mission figures visible.
 The interface requires the same read permission as the map camera. Geometry is
 kept out of entity attributes and recorder state. A missing map identity or stale
 position does not produce a live marker. Movement trails are not cut-area masks:
-the interactive background omits historical mowing paths and decorative stripes
-instead of presenting them as verified completed coverage.
+the interactive background omits historical mowing paths and decorative stripes.
+The overlay can retain observed movement while a mission is paused and resumable
+when the task and map frame match. Where the mower explicitly identifies the
+selected map, the card can also show its reported route with a separate label.
 
 When fresh coordinates stop arriving, a compatible card can show a muted
 **Last known position** for up to 24 hours. **At dock · observed position** requires

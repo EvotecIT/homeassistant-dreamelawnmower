@@ -68,6 +68,7 @@ class MowingMapScene:
     # The same background without zone names, for cards that draw their own.
     image_png_unlabeled: bytes = b""
     zone_labels: tuple[ZoneLabel, ...] = ()
+    reported_track_segments: tuple[tuple[tuple[int, int], ...], ...] = ()
 
     def contains(self, x: Any, y: Any) -> bool:
         """Accept finite native coordinates inside this map's bounding box."""
@@ -163,6 +164,8 @@ def mowing_map_overlay(
     now: datetime | None = None,
     retained_position: MowerPosition | None = None,
     docked: bool = False,
+    paused_track_segments: Sequence[Sequence[tuple[int, int]]] = (),
+    allow_reported_path: bool = False,
 ) -> dict[str, Any]:
     """Project fresh, identity-matched telemetry without fetching or rendering.
 
@@ -171,6 +174,7 @@ def mowing_map_overlay(
     carries no pose, so a viewer does not see the trail blink away between
     position packets. Stale or differently scoped evidence still hides it.
     """
+    now = now or datetime.now(UTC)
     result = _mowing_map_marker(
         scene, blob, map_index=map_index, now=now,
         retained_position=retained_position, docked=docked,
@@ -181,6 +185,23 @@ def mowing_map_overlay(
         and _position_recently_observed(result, now)
     ):
         result["trail"] = _project_trail(scene, track_segments)
+    # The authenticated scene is not cacheable. Its clock lets clients age
+    # the overlay independently of any difference between browser and HA clocks.
+    result["generated_at"] = now.isoformat()
+    if not result["trail"]:
+        if paused_track_segments:
+            result["trail"] = _project_trail(scene, paused_track_segments)
+            result["trail_status"] = "paused"
+        elif allow_reported_path:
+            # Older schema-v1 cards label the legacy trail as the current run.
+            result["reported_trail"] = _project_trail(
+                scene, scene.reported_track_segments,
+            )
+        if (
+            (result["trail"] or result.get("reported_trail"))
+            and result["updated_at"] is None
+        ):
+            result["updated_at"] = result["generated_at"]
     return result
 
 
@@ -317,8 +338,6 @@ def _position_recently_observed(result: dict[str, Any], now: datetime | None) ->
 
 def _finite(value: Any) -> bool:
     """Reject booleans, missing values and non-finite numeric telemetry."""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
+    return (isinstance(value, int) and not isinstance(value, bool)) or (
+        isinstance(value, float) and math.isfinite(value)
     )
