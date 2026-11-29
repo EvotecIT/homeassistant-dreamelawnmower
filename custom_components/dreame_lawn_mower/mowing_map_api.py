@@ -40,6 +40,7 @@ from .dreame_lawn_mower_client.zone_mowing_history import (
 from .georeference import entry_georeference
 from .map_presentation import map_style
 from .real_scene_cache import real_scene_owner
+from .runtime_cache import runtime_mission_session_generation
 from .runtime_data import get_coordinator
 
 MOWING_MAP_API_KEY = "mowing_map_api"
@@ -88,7 +89,7 @@ class MowingMapAPI:
         return coordinator
 
     def context(self, coordinator: Any) -> tuple[Any, ...]:
-        """Include map generation and presentation, but no moving telemetry."""
+        """Bind the scene to its map, presentation and mission generation."""
         app_maps = coordinator.app_maps
         switch_event = getattr(coordinator, "_last_map_switch_event_at", None)
         if getattr(
@@ -108,6 +109,10 @@ class MowingMapAPI:
             map_style(options, index),
             float(options.get(CONF_MAP_LABEL_SCALE, DEFAULT_MAP_LABEL_SCALE)),
             switch_event,
+            # A cached mower-reported route cannot cross a mission boundary.
+            runtime_mission_session_generation(
+                getattr(coordinator, "runtime_telemetry_cache", None),
+            ),
             # The station is drawn into the background once a summary reports it.
             reported_charger_for_map(
                 getattr(coordinator.client, "_charger_history", None), app_maps, index,
@@ -327,6 +332,11 @@ class MowingMapView(HomeAssistantView):
                 Path(self._api.hass.config.path("www")),
                 configured_marker,
             )
+            if (
+                entry.coordinator is not self._api.coordinator(entry_id)
+                or entry.context != self._api.context(entry.coordinator)
+            ):
+                raise web.HTTPConflict(text="The map changed while loading.")
         return web.json_response(
             {
                 "schema_version": 1,

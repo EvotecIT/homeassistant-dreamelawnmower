@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from .app_map_geometry import parse_app_map_geometry
@@ -10,9 +11,14 @@ from .client_position import current_map_with_charger, vector_map_position
 from .client_tracking import _DreameLawnMowerClientTrackingMixin
 from .exceptions import DreameLawnMowerConnectionError
 from .map_visuals import MapRenderStyle
-from .mowing_map import MowingMapScene, build_mowing_map_scene, mowing_map_overlay
+from .mowing_map import (
+    MAX_TRAIL_SEGMENTS,
+    MowingMapScene,
+    build_mowing_map_scene,
+    mowing_map_overlay,
+)
 from .position_tracking import snapshot_is_docked
-from .vector_map import _parse_drawable_batch_vector_map
+from .vector_map import _parse_drawable_batch_vector_map, _parse_mow_paths
 
 if TYPE_CHECKING:
     from .models import DreameLawnMowerSnapshot
@@ -21,6 +27,7 @@ if TYPE_CHECKING:
 
 MAX_SCENE_INPUT_UNITS = 4 * 1024 * 1024
 MAX_SCENE_CHUNKS = 1024
+MAX_REPORTED_PATH_INPUT_UNITS = 256 * 1024
 
 
 def bounded_mowing_map_batch(batch: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -100,15 +107,19 @@ class _DreameLawnMowerClientMowingMapMixin(_DreameLawnMowerClientTrackingMixin):
         app_maps: Mapping[str, Any] | None = None,
     ) -> MowingMapScene:
         """Observe a fresh frame before rendering its cacheable background."""
+        vector_map, from_batch = _mowing_scene_geometry(batch, map_index, app_maps)
         vector_map = current_map_with_charger(
-            self, _mowing_scene_geometry(batch, map_index, app_maps),
+            self, vector_map,
             expected_generation=geometry_generation, app_maps=app_maps,
         )
         vector_map_position(
             self, vector_map, expected_generation=geometry_generation,
             app_maps=app_maps,
         )
-        return build_mowing_map_scene(vector_map, style=style, label_scale=label_scale)
+        scene = build_mowing_map_scene(vector_map, style=style, label_scale=label_scale)
+        if from_batch and vector_map.current_map_id == vector_map.map_id:
+            return replace(scene, reported_track_segments=_bounded_reported_path(batch))
+        return scene
 
     def mowing_map_runtime_overlay(self, scene: MowingMapScene) -> dict[str, Any]:
         """Read the existing session cache without requesting mower operations."""
@@ -161,7 +172,40 @@ class _DreameLawnMowerClientMowingMapMixin(_DreameLawnMowerClientTrackingMixin):
             track_segments=track_segments,
             retained_position=position,
             docked=snapshot_is_docked(self._latest_snapshot),
+            paused_track_segments=self._paused_trail_for_display(
+                scene.map_index, scene.position_identity,
+            ),
+            allow_reported_path=bool(
+                getattr(self._latest_snapshot, "available", False)
+                and (self._runtime_session_active is True or self._resumable_mission())
+            ),
         )
+
+
+def _bounded_reported_path(
+    batch: Mapping[str, Any] | None,
+) -> tuple[tuple[tuple[int, int], ...], ...]:
+    """Parse the separate mower path without letting it block a map or marker."""
+    chunks: dict[str, Any] = {}
+    size = 0
+    for key, value in (batch or {}).items():
+        if not isinstance(key, str) or not key.startswith("M_PATH."):
+            continue
+        if len(key) > 64 or len(chunks) >= MAX_SCENE_CHUNKS:
+            return ()
+        if isinstance(value, (str, bytes)):
+            size += len(value)
+        elif key != "M_PATH.info" or not isinstance(value, int):
+            continue
+        if size > MAX_REPORTED_PATH_INPUT_UNITS:
+            return ()
+        chunks[key] = value
+    try:
+        paths = _parse_mow_paths(chunks)
+    except ValueError:
+        return ()
+    segments = tuple(segment for path in paths for segment in path.segments)
+    return segments[-MAX_TRAIL_SEGMENTS:]
 
 
 def mowing_scene_from_batch(
@@ -173,21 +217,22 @@ def mowing_scene_from_batch(
     app_maps: Mapping[str, Any] | None = None,
 ) -> MowingMapScene:
     """Build a bounded scene using the common synchronous/native render policy."""
-    vector_map = _mowing_scene_geometry(batch, map_index, app_maps)
+    vector_map, _ = _mowing_scene_geometry(batch, map_index, app_maps)
     return build_mowing_map_scene(vector_map, style=style, label_scale=label_scale)
 
 
 def _mowing_scene_geometry(
     batch: Mapping[str, Any] | None, map_index: int,
     app_maps: Mapping[str, Any] | None,
-) -> DreameLawnMowerVectorMap:
-    """Select one bounded verified frame for both pure and observing builders."""
+) -> tuple[DreameLawnMowerVectorMap, bool]:
+    """Select bounded geometry and identify whether its batch evidence is usable."""
     geometry = bounded_mowing_map_batch(batch)
     vector_map = _parse_drawable_batch_vector_map(geometry, current_map_index=map_index)
+    from_batch = vector_map is not None
     if vector_map is None:
         vector_map = parse_app_map_geometry(app_maps, map_index)
     if vector_map is None:
         raise ValueError("No geometry is available for the current map.")
     if vector_map.boundary is None:
         raise ValueError("The current map has no drawable boundary.")
-    return vector_map
+    return vector_map, from_batch

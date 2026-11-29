@@ -199,7 +199,7 @@ def test_trail_preserves_gaps_and_stays_bounded():
         map_index=2,
         active=True,
         now=NOW,
-        track_segments=(((10, 10), (20, 20), (2000, 2000), (30, 30), (40, 40)),),
+        track_segments=(((10, 10), (20, 20), (10**309, 2000), (30, 30), (40, 40)),),
     )
     assert [len(part) for part in overlay["trail"]] == [2, 2]
     crowded = mowing_map_overlay(

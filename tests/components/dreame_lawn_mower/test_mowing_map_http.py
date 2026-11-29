@@ -18,6 +18,9 @@ from custom_components.dreame_lawn_mower.mowing_map_api import (
     async_setup_mowing_map_api,
     mowing_map_api_path,
 )
+from custom_components.dreame_lawn_mower.runtime_cache import (
+    DreameLawnMowerRuntimeTelemetryCache,
+)
 
 
 async def test_signed_scene_and_background_are_private_and_path_scoped(
@@ -52,6 +55,7 @@ async def test_signed_scene_and_background_are_private_and_path_scoped(
     entry.runtime_data = SimpleNamespace(
         client=client,
         entry=entry,
+        runtime_telemetry_cache=DreameLawnMowerRuntimeTelemetryCache(),
         app_maps={
             "map_list_valid": True,
             "current_map_index": 0,
@@ -101,3 +105,11 @@ async def test_signed_scene_and_background_are_private_and_path_scoped(
     assert await background.read() == b"private-png"
     assert background.headers["Content-Type"] == "image/png"
     client.async_get_mowing_map_scene.assert_awaited_once()
+
+    # A mission change must refresh any mower-reported route, even though the
+    # map itself and the background image revision did not change.
+    entry.runtime_data.runtime_telemetry_cache.begin_new_session()
+    response = await http.get(signed)
+    assert response.status == 200
+    assert (await response.json())["revision"] == scene.revision
+    assert client.async_get_mowing_map_scene.await_count == 2

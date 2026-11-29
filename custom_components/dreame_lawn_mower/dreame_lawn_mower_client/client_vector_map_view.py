@@ -173,7 +173,15 @@ def geometry_map_view(
             client._runtime_live_track_segments
             if runtime_context_matches and not history_only else ()
         )
-    if session_active is False and not history_only:
+        paused = not history_only and client._resumable_mission()
+        if paused and not segments:
+            segments = client._paused_trail_for_display(
+                vector_map.map_index, map_position_identity(vector_map)
+            )
+    if session_active is False and not history_only and not (
+        paused and source == "batch_vector_map"
+        and vector_map.current_map_id == vector_map.map_id
+    ):
         vector_map.mow_paths = ()
     summary = vector_map_to_summary(vector_map)
     details = vector_map_to_details(vector_map)
@@ -196,7 +204,7 @@ def geometry_map_view(
     runtime_pose_y = getattr(runtime_blob, "candidate_runtime_pose_y", None)
     runtime_position = (position.x, position.y) if position is not None else None
     runtime_position_valid = position is not None and position.status == "current"
-    if not runtime_position_valid:
+    if not runtime_position_valid and not paused:
         runtime_track_segments = ()
     runtime_track_point_count = sum(len(segment) for segment in runtime_track_segments)
     summary = apply_position_metadata(

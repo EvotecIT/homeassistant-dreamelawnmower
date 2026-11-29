@@ -201,3 +201,58 @@ def test_native_scene_uses_verified_station_metadata_without_extra_cloud_reads(
                 await client.async_close()
 
     asyncio.run(scenario())
+
+
+def test_reported_path_requires_matching_batch_map_identity(monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    strings = cloud_strings("mova")
+    batch = _batch_payload()
+    raw = "".join(batch[f"MAP.{index}"] for index in range(3))
+    primary_end = int(batch["MAP.info"])
+    primary = json.loads(json.loads(raw[:primary_end])[0])
+    primary["currentMapId"] = 1
+    encoded = json.dumps([json.dumps(primary)])
+    payload = {
+        **{key: value for key, value in batch.items() if key.startswith("M_PATH.")},
+        "MAP.0": encoded + raw[primary_end:],
+        "MAP.info": str(len(encoded)),
+        "M_PATH.0": "[[1,1],[3,4]]",
+        "M_PATH.1": "",
+        "M_PATH.info": "0",
+    }
+
+    async def handler(request):
+        if request.path == strings[17]:
+            return web.json_response(login_response(strings))
+        return web.json_response({"code": 0, "data": payload})
+
+    async def scenario():
+        async with server(monkeypatch, handler), ClientSession() as session:
+            client = make_client(session, "mova")
+            client._latest_snapshot = SimpleNamespace(
+                available=True, docked=True, activity="docked",
+                mowing_session_active=True, task_resumable=True,
+            )
+            try:
+                scene = await client.async_get_mowing_map_scene(
+                    map_index=0, style=map_render_style(),
+                )
+                overlay = client.mowing_map_runtime_overlay(scene)
+                assert not overlay["trail"]
+                assert overlay["reported_trail"] == [[
+                    list(scene.projection.point(10, 10)),
+                    list(scene.projection.point(30, 40)),
+                ]]
+                assert overlay["coverage_available"] is False
+                other = await client.async_get_mowing_map_scene(
+                    map_index=1, style=map_render_style(),
+                )
+                other_overlay = client.mowing_map_runtime_overlay(other)
+                assert not other_overlay["trail"]
+                assert not other_overlay.get("reported_trail")
+            finally:
+                await client.async_close()
+
+    asyncio.run(scenario())
