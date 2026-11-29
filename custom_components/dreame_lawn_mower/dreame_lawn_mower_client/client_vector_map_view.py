@@ -173,7 +173,7 @@ def geometry_map_view(
             client._runtime_live_track_segments
             if runtime_context_matches and not history_only else ()
         )
-        paused = not history_only and client._resumable_mission()
+        paused = not history_only and client._paused_resumable_mission()
         if paused and not segments:
             segments = client._paused_trail_for_display(
                 vector_map.map_index, map_position_identity(vector_map)

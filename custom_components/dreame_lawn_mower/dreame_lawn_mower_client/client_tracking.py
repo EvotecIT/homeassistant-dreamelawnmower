@@ -16,6 +16,7 @@ from .position_tracking import (
     POSITION_MAX_AGE_SECONDS,
     position_at_charger,
     position_timestamp,
+    snapshot_is_docked,
 )
 
 # A same-mission trail survives a recharge, which can last hours. The mission
@@ -340,13 +341,21 @@ class _DreameLawnMowerClientTrackingMixin(_DreameLawnMowerClientTransport):
             return ()
         return checkpoint.segments
 
-    def _resumable_mission(self) -> bool:
+    def _paused_resumable_mission(self) -> bool:
         snapshot = self._latest_snapshot
+        activity = getattr(snapshot, "activity", None)
+        # Legacy task properties mark every unfinished task as resumable.
         return bool(
             snapshot is not None
             and getattr(snapshot, "available", False)
             and getattr(snapshot, "mowing_session_active", None) is True
             and getattr(snapshot, "task_resumable", None) is True
+            and activity not in {"mowing", "returning"}
+            and (
+                activity == "paused"
+                or getattr(snapshot, "task_status", None) == "paused"
+                or snapshot_is_docked(snapshot)
+            )
         )
 
     def _paused_trail_for_display(
@@ -355,7 +364,7 @@ class _DreameLawnMowerClientTrackingMixin(_DreameLawnMowerClientTransport):
         """Read a paused mission's observed trail without renewing its lifetime."""
         checkpoint = self._runtime_trail_checkpoint
         if (
-            not self._resumable_mission()
+            not self._paused_resumable_mission()
             or checkpoint is None
             or checkpoint.mission_generation is None
             or checkpoint.mission_generation != self._runtime_mission_generation

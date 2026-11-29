@@ -541,6 +541,25 @@ def test_long_joined_segment_keeps_its_newest_points():
     assert bounded[0] == line[-MAX_TRAIL_POINTS:]
 
 
+def test_active_legacy_mission_clears_camera_trail_with_stale_position():
+    client = tracked_client()
+    assert client._sync_get_vector_map_details()["runtime_track_point_count"] == 3
+    client._latest_snapshot = SimpleNamespace(
+        available=True, activity="mowing", mowing=True,
+        mowing_session_active=True, task_resumable=True,
+        task_status_source="fresh_legacy_properties",
+    )
+
+    tracker = import_module(type(client._position_tracker).__module__)
+    with patch.object(tracker, "datetime") as clock:
+        clock.now.return_value = datetime.now(UTC) + timedelta(minutes=2)
+        details = client._sync_get_vector_map_details()
+
+    assert details["position_status"] == "last_known"
+    assert details["has_live_path"] is False
+    assert "runtime_track_point_count" not in details
+
+
 def test_resumable_docked_mission_keeps_its_observed_route():
     client = tracked_client()
     _label_mission(client, 7)

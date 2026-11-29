@@ -177,7 +177,10 @@ class _DreameLawnMowerClientMowingMapMixin(_DreameLawnMowerClientTrackingMixin):
             ),
             allow_reported_path=bool(
                 getattr(self._latest_snapshot, "available", False)
-                and (self._runtime_session_active is True or self._resumable_mission())
+                and (
+                    self._runtime_session_active is True
+                    or self._paused_resumable_mission()
+                )
             ),
         )
 
