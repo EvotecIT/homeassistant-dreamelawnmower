@@ -7,6 +7,7 @@ import gzip
 import hashlib
 import io
 import json
+import mmap
 import os
 import platform
 import shutil
@@ -723,7 +724,7 @@ def _remove_runtime_path(path: Path, root: Path) -> None:
 class _ExtFilesystem:
     """Small read-only ext2/4 extent reader for the pinned AOSP APEX."""
 
-    def __init__(self, image: bytes) -> None:
+    def __init__(self, image: bytes | mmap.mmap) -> None:
         self.image = image
         if len(image) < 2048:
             raise DreameLawnMowerVideoRuntimeError(
