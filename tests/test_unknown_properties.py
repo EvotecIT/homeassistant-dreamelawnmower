@@ -454,12 +454,17 @@ def test_message_callback_applies_known_and_realtime_state_under_one_lock() -> N
     original_handle_properties = device._handle_properties_plan
     lock_owned_during_update = False
 
-    def handle_properties(properties: list[dict[str, object]], *, notify: bool = True):
+    def handle_properties(
+        properties: list[dict[str, object]], *, notify: bool = True,
+        received_at: float | None = None,
+    ):
         nonlocal lock_owned_during_update
         lock_owned_during_update = device._state_lock._is_owned()
         assert "2.1" in device.realtime_properties
         assert "2.2" in device.realtime_properties
-        return (yield from original_handle_properties(properties, notify=notify))
+        return (yield from original_handle_properties(
+            properties, notify=notify, received_at=received_at,
+        ))
 
     device._handle_properties_plan = handle_properties
 

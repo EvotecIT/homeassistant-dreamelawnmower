@@ -273,9 +273,14 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                 if known_property_changed or external_realtime_changed or notice_announced:
                     self._property_changed()
 
-    def _handle_properties(self, properties: object, *, notify: bool = True) -> bool:
+    def _handle_properties(
+        self, properties: object, *, notify: bool = True,
+        received_at: float | None = None,
+    ) -> bool:
         with self._state_lock:
-            return run_device_plan(self, self._handle_properties_plan(properties, notify=notify))
+            return run_device_plan(self, self._handle_properties_plan(
+                properties, notify=notify, received_at=received_at,
+            ))
 
     def _deliver_property_callbacks_plan(
         self, callbacks: list[tuple[Callable[[Any], None], Any]],

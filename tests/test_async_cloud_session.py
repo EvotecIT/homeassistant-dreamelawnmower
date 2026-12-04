@@ -1810,7 +1810,7 @@ def test_authoritative_native_read_rejects_incomplete_evidence(monkeypatch, fail
              "moving_reply", "newer_pause", "newer_pause_missing_reply", "reconnect",
              "standby_gap", "repeated_charging", "newer_redock", "native_redock",
              "short_native_redock", "running", "standby_expired", "cloud_pause",
-             "realtime_pause_during_refresh"],
+             "realtime_pause_during_refresh", "authoritative_idle"],
 )
 def test_docked_lidax_refresh_uses_only_confirmed_idle_task_evidence(monkeypatch, case):
     import time
@@ -1900,6 +1900,32 @@ def test_docked_lidax_refresh_uses_only_confirmed_idle_task_evidence(monkeypatch
                     "value": heartbeat, "last_seen": time.time() - 600,
                 }
             try:
+                if case == "authoritative_idle":
+                    now = time.time()
+
+                    def tick():
+                        nonlocal now
+                        now += 0.01
+                        return now
+
+                    monkeypatch.setattr(time, "time", tick)
+                    device.data[state.value] = 1
+                    authoritative = await client.async_refresh_authoritative_snapshot()
+                    assert authoritative.state == "charging"
+                    assert authoritative.task_status == "idle"
+                    cached = await client.async_get_cached_snapshot()
+                    assert cached.state == "charging"
+                    assert cached.task_status_source == "heartbeat_property_read"
+                    assert cached.task_status == "idle"
+                    assert cached.mowing_session_active is False
+                    assert cached.task_resumable is False
+                    now += 300
+                    expired = await client.async_get_cached_snapshot()
+                    assert expired.mowing_session_active is None
+                    assert expired.task_resumable is None
+                    assert len(requests) == 1
+                    return
+
                 if case in standby_ages:
                     async def publish(siid, piid, value):
                         await asyncio.to_thread(device._message_callback, {
