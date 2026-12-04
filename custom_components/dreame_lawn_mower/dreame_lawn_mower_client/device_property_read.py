@@ -69,8 +69,8 @@ def apply_device_property_response(
     """Validate fresh task evidence before applying a device property response."""
     if require_fresh_state:
         with device._state_lock:
-            _record_fresh_property_evidence(device, results, require_fresh_state=True)
-            return device._handle_properties(results)
+            received_at = _record_fresh_property_evidence(device, results)
+            return device._handle_properties(results, received_at=received_at)
     return device._handle_properties(results)
 
 
@@ -84,33 +84,34 @@ def apply_device_property_response_plan(
 
     The driver owns the state lock for each step, releasing it across I/O.
     """
-    _record_fresh_property_evidence(
-        device, results, require_fresh_state=require_fresh_state
-    )
+    if require_fresh_state:
+        received_at = _record_fresh_property_evidence(device, results)
+        return (yield from device._handle_properties_plan(
+            results, received_at=received_at,
+        ))
     return (yield from device._handle_properties_plan(results))
 
 
 def _record_fresh_property_evidence(
     device: "DreameMowerDevice",
     results: object,
-    *,
-    require_fresh_state: bool,
-) -> None:
+) -> float:
     """Record validated decision evidence while the caller owns the state lock."""
-    if require_fresh_state:
-        evidence = require_fresh_task_properties(results, device.property_mapping)
-        observed_at = time.time()
-        device._fresh_task_state = {
-            **copy.deepcopy(evidence),
+    evidence = require_fresh_task_properties(results, device.property_mapping)
+    observed_at = time.time()
+    device._fresh_task_state = {
+        **copy.deepcopy(evidence),
+        "received_at": observed_at,
+    }
+    heartbeat = evidence.get("heartbeat")
+    if heartbeat is not None:
+        device.realtime_properties[MOWER_RAW_STATUS_PROPERTY_KEY] = {
+            **copy.deepcopy(heartbeat),
+            "source": "property_read",
             "received_at": observed_at,
+            "last_seen": observed_at,
         }
-        heartbeat = evidence.get("heartbeat")
-        if heartbeat is not None:
-            device.realtime_properties[MOWER_RAW_STATUS_PROPERTY_KEY] = {
-                **copy.deepcopy(heartbeat),
-                "received_at": observed_at,
-                "last_seen": observed_at,
-            }
+    return observed_at
 
 
 class _FreshTaskEvidence(TypedDict, total=False):

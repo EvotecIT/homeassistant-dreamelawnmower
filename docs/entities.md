@@ -90,10 +90,12 @@ return to the dock. The end-task button uses the same confirmed operation as
 the `cancel_current_task` action; it waits for the mower's inactive state before
 reporting success.
 
-For the MOVA LiDAX Ultra 800, a regular refresh can recover missing idle task
-status while the mower is charging. The fallback reads the mower's state and
-task frame together and reports `heartbeat_docked_property_read` as the task
-status source when both confirm that the mower is idle in the station.
+For the MOVA LiDAX Ultra 800, a confirmed idle-in-station message can cover gaps
+of up to 365 seconds while the mower remains docked and charging. Repeated
+charging messages leave that deadline in place. A subsequent state change can
+invalidate the earlier idle confirmation. A regular refresh can also read the
+mower's state and task frame together. When both confirm standby, the task
+status source is `heartbeat_docked_property_read`.
 
 For automations that require a confirmed inactive session, check that the lawn
 mower entity is available and that its `mowing_session_active` attribute is

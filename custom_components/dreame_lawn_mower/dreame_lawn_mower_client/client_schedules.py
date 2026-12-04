@@ -36,7 +36,7 @@ from .schedule_write_plan import plan_schedule_enabled, plan_schedule_upload
 
 if TYPE_CHECKING:
     from .device import DreameMowerDevice
-    from .models import DreameLawnMowerSnapshot
+    from .models import DreameLawnMowerSnapshot, DreameLawnMowerStatusBlob
 
 SCHEDULE_CURRENT_TASK_TIMEOUT_SECONDS = 5.0
 SCHEDULE_READ_DEADLINE_SECONDS = 10.0
@@ -88,6 +88,8 @@ class _DreameLawnMowerClientSchedulesMixin(
 
         def _snapshot_from_device(
             self, device: Any, *, fresh_task_state: bool = False,
+            retain_docked_idle: bool = False,
+            fallback_status_blob: DreameLawnMowerStatusBlob | None = None,
         ) -> DreameLawnMowerSnapshot: ...
 
     def _sync_require_schedule_write_allowed(self) -> None:

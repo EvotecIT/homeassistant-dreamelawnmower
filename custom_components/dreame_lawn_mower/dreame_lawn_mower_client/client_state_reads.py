@@ -155,7 +155,7 @@ async def async_poll_docked_task_state(
         heartbeat = None
 
     def merge(current: DreameMowerDevice) -> DreameLawnMowerSnapshot:
-        updated = client._snapshot_from_device(current)
+        updated = client._display_snapshot_from_device(current)
         if (
             heartbeat is not None
             and current is device
@@ -169,7 +169,7 @@ async def async_poll_docked_task_state(
             client._polled_docked_heartbeat = (
                 current, generation, realtime_heartbeat, heartbeat,
             )
-            return client._snapshot_from_device(current)
+            return client._display_snapshot_from_device(current)
         return updated
 
     # Even an inconclusive poll can overlap a new realtime update.

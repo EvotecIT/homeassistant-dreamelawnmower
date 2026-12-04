@@ -376,7 +376,9 @@ def test_unchanged_fresh_properties_accept_unknown_optional_fields():
         )
         is False
     )
-    device._handle_properties.assert_called_once_with(rows)
+    device._handle_properties.assert_called_once_with(
+        rows, received_at=device._fresh_task_state["received_at"],
+    )
     assert len(device._protocol.get_properties.call_args.args[0]) == 5
 
 
@@ -452,7 +454,9 @@ def test_native_heartbeat_is_fresh_task_evidence_without_legacy_properties(failu
             decoded.mowing_session_active is False and decoded.task_resumable is False
         )
         assert device.realtime_properties["1.1"]["received_at"] > 1.0
-        device._handle_properties.assert_called_once_with(rows)
+        device._handle_properties.assert_called_once_with(
+            rows, received_at=device.realtime_properties["1.1"]["received_at"],
+        )
 
 
 def test_app_schedules_decode_plans_and_current_task() -> None:

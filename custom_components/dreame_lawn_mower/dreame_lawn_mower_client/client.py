@@ -723,23 +723,53 @@ class DreameLawnMowerClient(
             async_poll_docked_task_state,
             async_read_device_state,
         )
-        from .runtime_state import DOCKED_TASK_POLL_MODEL, needs_docked_task_evidence
+        from .runtime_state import (
+            DOCKED_TASK_POLL_MODEL,
+            DOCKED_TASK_POLL_STATES,
+            needs_docked_task_evidence,
+        )
 
-        def snapshot_current(current: Any) -> DreameLawnMowerSnapshot:
+        def snapshot_current(
+            current: Any, *,
+            fallback_status_blob: DreameLawnMowerStatusBlob | None = None,
+        ) -> DreameLawnMowerSnapshot:
             if current is not device:
                 raise DreameLawnMowerConnectionError(
                     "Device changed during snapshot refresh"
                 )
-            return self._snapshot_from_device(current)
+            return self._display_snapshot_from_device(
+                current, fallback_status_blob=fallback_status_blob,
+            )
 
         snapshot = await async_read_device_state(
             self, snapshot_current, refresh=False,
+        )
+        docked_lidax = (
+            self._descriptor.model == DOCKED_TASK_POLL_MODEL
+            and snapshot.activity == "docked"
+            and snapshot.state in DOCKED_TASK_POLL_STATES
         )
         try:
             status_blob = await self.async_get_status_blob()
         except DreameLawnMowerConnectionError:
             status_blob = None
-        if status_blob is not None:
+        if docked_lidax:
+            # A newer MQTT update can arrive during the status read. Rebuild
+            # from current device state and use the cloud frame only as fallback.
+            cloud_status = (
+                status_blob if status_blob is not None and status_blob.source == "cloud"
+                else None
+            )
+            snapshot = await async_read_device_state(
+                self,
+                lambda current: snapshot_current(
+                    current, fallback_status_blob=cloud_status,
+                ),
+                refresh=False,
+            )
+            if needs_docked_task_evidence(snapshot):
+                snapshot = await async_poll_docked_task_state(self, device, snapshot)
+        elif status_blob is not None:
             snapshot = snapshot_with_heartbeat_task_state(
                 snapshot,
                 status_blob,
@@ -750,12 +780,6 @@ class DreameLawnMowerClient(
                     None,
                 ),
             )
-
-        if (
-            self._descriptor.model == DOCKED_TASK_POLL_MODEL
-            and needs_docked_task_evidence(snapshot)
-        ):
-            snapshot = await async_poll_docked_task_state(self, device, snapshot)
 
         try:
             cloud_device_info = await self._async_get_cached_cloud_device_info()
@@ -1755,7 +1779,7 @@ class DreameLawnMowerClient(
         from .client_state_reads import async_read_device_state
 
         return await async_read_device_state(
-            self, self._snapshot_from_device, refresh=False,
+            self, self._display_snapshot_from_device, refresh=False,
         )
 
     async def async_capture_operation_snapshot(
