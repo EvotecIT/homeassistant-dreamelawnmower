@@ -59,6 +59,8 @@ def snapshot_with_heartbeat_task_state(
     *,
     observed_at: float | None = None,
     active_state_observed_at: float | None = None,
+    retain_docked_idle: bool = False,
+    state_changed_at: float | None = None,
 ) -> DreameLawnMowerSnapshot:
     """Apply heartbeat-confirmed task and physical docking state."""
     task_status = status_blob.task_status
@@ -74,6 +76,8 @@ def snapshot_with_heartbeat_task_state(
         status_blob,
         observed_at=observed_at,
         active_state_observed_at=active_state_observed_at,
+        retain_docked_idle=retain_docked_idle,
+        state_changed_at=state_changed_at,
     ):
         # A cached inactive heartbeat must never clear newer or unorderable
         # paused/running evidence. Active heartbeat evidence remains fail-closed.
@@ -144,6 +148,8 @@ def _inactive_heartbeat_is_current(
     *,
     observed_at: float | None,
     active_state_observed_at: float | None,
+    retain_docked_idle: bool,
+    state_changed_at: float | None,
 ) -> bool:
     """Return whether inactive heartbeat evidence is fresh and correctly ordered."""
     heartbeat_event_at = _heartbeat_event_at(status_blob)
@@ -153,9 +159,16 @@ def _inactive_heartbeat_is_current(
     now = time.time() if observed_at is None else float(observed_at)
     if heartbeat_event_at > now + _HEARTBEAT_CLOCK_SKEW_SECONDS:
         return False
+    lidax_standby = (
+        retain_docked_idle
+        and snapshot.descriptor.model == DOCKED_TASK_POLL_MODEL
+        and needs_docked_task_evidence(snapshot)
+        and is_idle_standby_frame(status_blob)
+    )
     heartbeat_max_age = (
         _STANDBY_HEARTBEAT_MAX_AGE_SECONDS
-        if _is_a3_idle_heartbeat(status_blob)
+        if (lidax_standby and status_blob.source == "realtime")
+        or _is_a3_idle_heartbeat(status_blob)
         or _is_slow_20_byte_idle_heartbeat(snapshot, status_blob)
         else _INACTIVE_HEARTBEAT_MAX_AGE_SECONDS
     )
@@ -163,6 +176,11 @@ def _inactive_heartbeat_is_current(
         return False
 
     state_event_at = _numeric_event_at(snapshot.state_event_at)
+    state_change = _numeric_event_at(state_changed_at)
+    if lidax_standby and state_change is not None:
+        # A charging reannouncement is not a transition. A real redock
+        # still supersedes an idle frame recorded before the mower moved.
+        state_event_at = state_change
     task_event_at = _numeric_event_at(snapshot.task_status_event_at)
     active_observed_at = _numeric_event_at(active_state_observed_at)
     physical_state_active = bool(

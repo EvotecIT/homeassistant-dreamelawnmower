@@ -45,7 +45,7 @@ from .video_credentials import (
 
 if TYPE_CHECKING:
     from .device import DreameMowerDevice
-    from .models import DreameLawnMowerSnapshot
+    from .models import DreameLawnMowerSnapshot, DreameLawnMowerStatusBlob
 
 DreameLawnMowerCameraStreamRuntimeInputs = _CameraStreamRuntimeInputs
 
@@ -306,6 +306,8 @@ class _DreameLawnMowerCameraMixin(_DreameLawnMowerClientTransport):
 
         def _snapshot_from_device(
             self, device: Any, *, fresh_task_state: bool = False,
+            retain_docked_idle: bool = False,
+            fallback_status_blob: DreameLawnMowerStatusBlob | None = None,
         ) -> DreameLawnMowerSnapshot: ...
 
         def _sync_get_cloud_user_features(self, language: str | None = None) -> Any: ...

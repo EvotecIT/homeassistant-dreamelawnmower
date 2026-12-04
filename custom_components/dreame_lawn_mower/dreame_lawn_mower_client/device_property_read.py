@@ -108,6 +108,7 @@ def _record_fresh_property_evidence(
         if heartbeat is not None:
             device.realtime_properties[MOWER_RAW_STATUS_PROPERTY_KEY] = {
                 **copy.deepcopy(heartbeat),
+                "source": "property_read",
                 "received_at": observed_at,
                 "last_seen": observed_at,
             }

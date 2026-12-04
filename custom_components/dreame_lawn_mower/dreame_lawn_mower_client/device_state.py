@@ -26,7 +26,7 @@ from .app_protocol import (
     mower_realtime_property_name,
     mower_state_key,
 )
-from .device_property_read import build_device_property_request
+from .device_property_read import TASK_DECISION_PROPERTIES, build_device_property_request
 from .device_context import _DreameMowerDeviceContext
 from .device_code_semantics import (
     MowerDeviceCodeTier,
@@ -179,6 +179,8 @@ _EXTERNAL_REALTIME_ANNOUNCEMENT_KEYS = frozenset(
 
 
 class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
+    _task_state_changed_at: float | None = None
+
     def _connected_callback(self) -> None:
         if not self._ready:
             return
@@ -219,7 +221,7 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
             return
 
         _LOGGER.debug("Message Callback: %s", message)
-        self._remember_realtime_message(message)
+        received_at = self._remember_realtime_message(message)
 
         if "method" in message:
             self.available = True
@@ -259,7 +261,9 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                         )
                         or external_realtime_changed
                     )
-                known_property_changed = yield from self._handle_properties_plan(params, notify=False)
+                known_property_changed = yield from self._handle_properties_plan(
+                    params, notify=False, received_at=received_at,
+                )
                 if len(map_params) and self._map_manager:
                     yield MapProperties(self._map_manager, map_params)
                 notice_announced = bool(
@@ -309,6 +313,7 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
 
     def _handle_properties_plan(
         self, properties: object, *, notify: bool = True,
+        received_at: float | None = None,
     ) -> Generator[DevicePlanEffect, Any, bool]:
         """Apply cached values before ordered, potentially asynchronous listeners."""
         if not isinstance(properties, list | tuple):
@@ -383,6 +388,10 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                                 value,
                             )
                     self.data[data_id] = value
+                    if property_enum in TASK_DECISION_PROPERTIES:
+                        self._task_state_changed_at = (
+                            time.time() if received_at is None else received_at
+                        )
                     if data_id in self._property_update_callback:
                         _LOGGER.debug(
                             "Property %s Callbacks: %s",
@@ -490,12 +499,14 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
             "last_seen": time.time(),
         }
 
-    def _remember_realtime_message(self, message: dict[str, Any]) -> None:
+    def _remember_realtime_message(self, message: dict[str, Any]) -> float:
         """Store the last realtime payload for diagnostics."""
+        received_at = time.time()
         self.last_realtime_message = {
-            "received_at": time.time(),
+            "received_at": received_at,
             "message": copy.deepcopy(message),
         }
+        return received_at
 
     def _remember_realtime_property(
         self,
@@ -647,6 +658,8 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
             if current_value != value:
                 did = prop.value
                 self.data[did] = value
+                if prop in TASK_DECISION_PROPERTIES:
+                    self._task_state_changed_at = time.time()
                 if did in self._property_update_callback:
                     for callback in self._property_update_callback[did]:
                         callback(current_value)

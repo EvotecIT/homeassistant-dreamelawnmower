@@ -15,7 +15,9 @@ from .app_protocol import (
     MOWER_BLUETOOTH_PROPERTY_KEY,
     MOWER_RAW_STATUS_PROPERTY_KEY,
     MOWER_RUNTIME_STATUS_PROPERTY_KEY,
+    MOWER_STATE_PROPERTY_KEY,
     decode_mower_status_blob,
+    mower_state_key,
 )
 from .client_constants import (
     CLOUD_PRESENCE_REFRESH_INTERVAL as _CLOUD_PRESENCE_REFRESH_INTERVAL,
@@ -68,7 +70,9 @@ from .payload_utils import (
     _lower_enum_name,
 )
 from .runtime_state import (
+    DOCKED_TASK_POLL_MODEL,
     RESUME_MOWING_REQUEST,
+    _numeric_event_at,
     needs_docked_task_evidence,
     snapshot_with_heartbeat_task_state,
 )
@@ -285,6 +289,8 @@ class _DreameLawnMowerClientCoreMixin(_DreameLawnMowerClientTransport):
         device: Any,
         *,
         fresh_task_state: bool = False,
+        retain_docked_idle: bool = False,
+        fallback_status_blob: DreameLawnMowerStatusBlob | None = None,
     ) -> DreameLawnMowerSnapshot:
         """Normalize one coherent device state and retain recovery context."""
         state_lock = getattr(device, "_state_lock", None)
@@ -354,13 +360,45 @@ class _DreameLawnMowerClientCoreMixin(_DreameLawnMowerClientTransport):
                 status_blob = _decoded_realtime_status_blob(
                     device,
                     MOWER_RAW_STATUS_PROPERTY_KEY,
+                ) or fallback_status_blob
+            state_changed_at = None
+            if retain_docked_idle and needs_docked_task_evidence(snapshot):
+                realtime = device.realtime_properties
+                state_entry = realtime.get(MOWER_STATE_PROPERTY_KEY)
+                mqtt_change = snapshot.state_event_at
+                if (
+                    isinstance(state_entry, Mapping) and mower_state_key(
+                        state_entry.get("value"), model=snapshot.descriptor.model,
+                    ) == snapshot.state
+                ):
+                    changed_at = _numeric_event_at(state_entry.get("changed_at"))
+                    if changed_at is not None:
+                        mqtt_change = changed_at
+                state_changed_at = max(
+                    (at for at in (mqtt_change, device._task_state_changed_at)
+                     if at is not None),
+                    default=None,
                 )
+                if status_blob is not None:
+                    heartbeat_entry = realtime.get(MOWER_RAW_STATUS_PROPERTY_KEY, {})
+                    if (
+                        status_blob.source == "realtime"
+                        and heartbeat_entry.get("source") == "property_read"
+                    ):
+                        status_blob = replace(status_blob, source="property_read")
+                    if (
+                        status_blob.mowing_session_active is False
+                        and device.status.running
+                    ):
+                        status_blob = None
             if status_blob is not None:
                 snapshot = snapshot_with_heartbeat_task_state(
                     snapshot,
                     status_blob,
                     observed_at=observed_at,
                     active_state_observed_at=active_state_observed_at,
+                    retain_docked_idle=retain_docked_idle,
+                    state_changed_at=state_changed_at,
                 )
             polled = getattr(self, "_polled_docked_heartbeat", None)
             if not fresh_task_state and polled is not None:
@@ -377,12 +415,26 @@ class _DreameLawnMowerClientCoreMixin(_DreameLawnMowerClientTransport):
                     snapshot = snapshot_with_heartbeat_task_state(
                         snapshot, heartbeat, observed_at=observed_at,
                         active_state_observed_at=active_state_observed_at,
+                        retain_docked_idle=retain_docked_idle,
+                        state_changed_at=state_changed_at,
                     )
                 else:
                     self._polled_docked_heartbeat = None
         with self._runtime_geometry_lock:
             self._latest_snapshot = snapshot
         return snapshot
+
+    def _display_snapshot_from_device(
+        self, device: DreameMowerDevice, *,
+        fallback_status_blob: DreameLawnMowerStatusBlob | None = None,
+    ) -> DreameLawnMowerSnapshot:
+        """Allow the longer docked idle window for status reporting."""
+        if self._descriptor.model == DOCKED_TASK_POLL_MODEL:
+            return self._snapshot_from_device(
+                device, retain_docked_idle=True,
+                fallback_status_blob=fallback_status_blob,
+            )
+        return self._snapshot_from_device(device)
 
     def _sync_get_remote_control_support(
         self,

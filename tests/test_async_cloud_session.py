@@ -1807,7 +1807,10 @@ def test_authoritative_native_read_rejects_incomplete_evidence(monkeypatch, fail
 
 @pytest.mark.parametrize(
     "case", ["missing_mqtt", "expired_mqtt", "missing_reply", "paused_reply",
-             "moving_reply", "newer_pause", "newer_pause_missing_reply", "reconnect"],
+             "moving_reply", "newer_pause", "newer_pause_missing_reply", "reconnect",
+             "standby_gap", "repeated_charging", "newer_redock", "native_redock",
+             "short_native_redock", "running", "standby_expired", "cloud_pause",
+             "realtime_pause_during_refresh"],
 )
 def test_docked_lidax_refresh_uses_only_confirmed_idle_task_evidence(monkeypatch, case):
     import time
@@ -1827,6 +1830,16 @@ def test_docked_lidax_refresh_uses_only_confirmed_idle_task_evidence(monkeypatch
     heartbeat[11:15] = [218, 1, 0xFF, 0x80]
     paused = heartbeat.copy()
     paused[12:15] = [5, 36, 0]
+    standby_ages = {
+        "standby_gap": 300,
+        "repeated_charging": 60,
+        "newer_redock": 60,
+        "native_redock": 300,
+        "short_native_redock": 60,
+        "running": 300,
+        "standby_expired": 366,
+        "realtime_pause_during_refresh": 300,
+    }
     requests = []
     monkeypatch.setattr(DreameMowerDevice, "cloud_connected", property(lambda _: True))
     monkeypatch.setattr(DreameMowerDevice, "device_connected", property(lambda _: True))
@@ -1849,7 +1862,7 @@ def test_docked_lidax_refresh_uses_only_confirmed_idle_task_evidence(monkeypatch
         if case != "missing_mqtt":
             state_row.update(siid=2, piid=1)
         rows = [state_row]
-        if case not in {"missing_reply", "newer_pause_missing_reply"}:
+        if case not in {"missing_reply", "newer_pause_missing_reply", *standby_ages}:
             rows.append({
                 "did": "100001", "code": 0, "siid": 1, "piid": 1,
                 "value": paused if case == "paused_reply" else heartbeat,
@@ -1877,12 +1890,90 @@ def test_docked_lidax_refresh_uses_only_confirmed_idle_task_evidence(monkeypatch
             device._last_settings_request = 10**20
             monkeypatch.setattr(device, "schedule_update", lambda *_args: None)
             client.async_get_cloud_properties = AsyncMock(return_value=[])
+            if case == "cloud_pause":
+                client.async_get_cloud_properties.return_value = [{
+                    "key": "1.1", "value": paused, "last_seen": time.time(),
+                }]
             client._async_get_cached_cloud_device_info = AsyncMock(return_value=None)
             if case == "expired_mqtt":
                 device.realtime_properties["1.1"] = {
                     "value": heartbeat, "last_seen": time.time() - 600,
                 }
             try:
+                if case in standby_ages:
+                    async def publish(siid, piid, value):
+                        await asyncio.to_thread(device._message_callback, {
+                            "method": "properties_changed",
+                            "params": [{"siid": siid, "piid": piid, "value": value}],
+                        })
+
+                    received_at = time.time()
+                    now = received_at
+                    monkeypatch.setattr(time, "time", lambda: now)
+                    del device.data[state.value]
+                    await publish(2, 1, 6)
+                    await publish(1, 1, heartbeat)
+                    initial = await client.async_get_cached_snapshot()
+                    assert initial.task_status_source == "heartbeat_realtime"
+                    assert initial.realtime_property_count == 2
+                    now += standby_ages[case]
+                    if case == "newer_redock":
+                        await publish(2, 1, 1)
+                    if case in {"native_redock", "short_native_redock"}:
+                        for value in (1, 6):
+                            await asyncio.to_thread(device._handle_properties, [{
+                                "did": str(state.value), "code": 0, "value": value,
+                            }])
+                    if case in {"repeated_charging", "newer_redock", "native_redock"}:
+                        await publish(2, 1, 6)
+                    if case == "running":
+                        await asyncio.to_thread(device._handle_properties, [{
+                            "did": str(prop.STATUS.value), "code": 0, "value": 2,
+                        }])
+                        assert device.status.running
+                    if case == "realtime_pause_during_refresh":
+                        read_status = client.async_get_status_blob
+
+                        async def read_after_pause():
+                            await publish(1, 1, paused)
+                            return await read_status()
+
+                        cached = await client.async_get_cached_snapshot()
+                        assert cached.task_status == "idle"
+                        client.async_get_status_blob = read_after_pause
+                        snapshot = await client.async_refresh()
+                        assert snapshot.task_status == "paused"
+                        assert snapshot.task_status_source == "heartbeat_realtime"
+                        assert snapshot.mowing_session_active is True
+                        assert snapshot.task_resumable is True
+                        assert requests == []
+                        return
+
+                    for snapshot in (
+                        await client.async_get_cached_snapshot(),
+                        await client.async_refresh(),
+                    ):
+                        assert snapshot.available
+                        assert snapshot.activity == "docked"
+                        assert snapshot.realtime_property_count == 2
+                        if case in {"standby_gap", "repeated_charging"}:
+                            assert snapshot.task_status == "idle"
+                            assert snapshot.task_status_source == "heartbeat_realtime"
+                            assert snapshot.mowing_session_active is False
+                            assert snapshot.task_resumable is False
+                            assert snapshot.task_status_event_at == pytest.approx(
+                                received_at, abs=1e-6, rel=0,
+                            )
+                        else:
+                            assert snapshot.task_status == "unknown"
+                            assert snapshot.task_status_source is None
+                            assert snapshot.mowing_session_active is None
+                            assert snapshot.task_resumable is None
+                    assert len(requests) == (
+                        0 if case in {"standby_gap", "repeated_charging"} else 1
+                    )
+                    return
+
                 before = await client.async_get_cached_snapshot()
                 assert before.activity == "docked"
                 assert before.mowing_session_active is None
@@ -1908,9 +1999,12 @@ def test_docked_lidax_refresh_uses_only_confirmed_idle_task_evidence(monkeypatch
                     assert updated.task_status == "unknown"
                     assert updated.mowing_session_active is None
                     assert updated.task_resumable is None
-                elif case.startswith("newer_pause"):
+                elif case.startswith("newer_pause") or case == "cloud_pause":
                     assert snapshot.task_status == "paused"
-                    assert snapshot.task_status_source == "heartbeat_realtime"
+                    assert snapshot.task_status_source == (
+                        "heartbeat_cloud" if case == "cloud_pause"
+                        else "heartbeat_realtime"
+                    )
                     assert snapshot.mowing_session_active is True
                     assert snapshot.task_resumable is True
                 else:
@@ -1918,10 +2012,13 @@ def test_docked_lidax_refresh_uses_only_confirmed_idle_task_evidence(monkeypatch
                     assert snapshot.task_status_source is None
                     assert snapshot.mowing_session_active is None
                     assert snapshot.task_resumable is None
-                assert len(requests) == 1
-                assert {(row["siid"], row["piid"]) for row in requests[0]} == {
-                    (1, 1), (2, 1),
-                }
+                if case == "cloud_pause":
+                    assert requests == []
+                else:
+                    assert len(requests) == 1
+                    assert {(row["siid"], row["piid"]) for row in requests[0]} == {
+                        (1, 1), (2, 1),
+                    }
             finally:
                 await client.async_close()
 
