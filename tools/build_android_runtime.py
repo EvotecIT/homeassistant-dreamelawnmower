@@ -114,7 +114,9 @@ def _bundle_bytes(files: dict[str, bytes], notice: bytes) -> bytes:
     members.append(("provenance.json", manifest, 0o644))
     output = io.BytesIO()
     with (
-        gzip.GzipFile(fileobj=output, mode="wb", mtime=0, filename="") as compressed,
+        gzip.GzipFile(
+            fileobj=output, mode="wb", mtime=0, filename="", compresslevel=9
+        ) as compressed,
         tarfile.open(fileobj=compressed, mode="w") as archive,
     ):
         for name, data, mode in sorted(members):
