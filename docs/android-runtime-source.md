@@ -37,3 +37,18 @@ The 4 KB ARM64 and x86-64 runtime paths keep their existing source pins. A new
 large-page cache layout prevents an older runtime from being reused as this
 candidate. Native ARM64 CI exercises the actual worker and library-loading probe;
 synthetic loading checks do not establish physical mower or video-stream success.
+
+## Rebuild the pinned archive
+
+From a repository checkout with the development dependencies installed, run the
+builder with the SDK ZIP obtained from the SDK source above and a new filename in
+an existing directory on a filesystem that supports hard links. Allow about
+1 GiB of temporary space there for the selected system partition.
+
+```console
+python -m tools.build_android_runtime /path/to/arm64-v8a-36_r02.zip /path/to/aosp-android16-arm64-runtime-r02.tar.gz
+```
+
+The builder checks the SDK ZIP and each selected runtime file, includes the
+SDK notice and file provenance, and checks the final archive against the
+published SHA-256 before writing it. The temporary partition is removed on exit.
