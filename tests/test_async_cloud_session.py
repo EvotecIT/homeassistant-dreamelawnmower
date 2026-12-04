@@ -1807,7 +1807,8 @@ def test_authoritative_native_read_rejects_incomplete_evidence(monkeypatch, fail
 
 @pytest.mark.parametrize(
     "case",
-    ["outside", "raw_idle_normalizes_to_paused", "idle_blocks_video", "docked",
+    ["outside", "older_docked_heartbeat", "newer_docked_heartbeat",
+     "raw_idle_normalizes_to_paused", "idle_blocks_video", "docked",
      "returning", "missing_state",
      "duplicate_state", "wrong_heartbeat", "other_model", "newer_state",
      "repeated_returning", "reconnect_before_snapshot", "fresh_legacy_task"],
@@ -1833,6 +1834,8 @@ def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
     mower_state = device_types.DreameMowerState
     heartbeat = [0xCE] + [0] * 19 + [0xCE]
     heartbeat[11:15] = [70, 1, 0xFF, 0x84]
+    docked_heartbeat = heartbeat.copy()
+    docked_heartbeat[14] = 0x80
     state_value = {
         "raw_idle_normalizes_to_paused": mower_state.IDLE,
         "idle_blocks_video": mower_state.IDLE,
@@ -1856,6 +1859,11 @@ def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
             await asyncio.to_thread(device._message_callback, {
                 "method": "properties_changed",
                 "params": [{"siid": 2, "piid": 1, "value": mower_state.RETURNING}],
+            })
+        if case == "newer_docked_heartbeat":
+            await asyncio.to_thread(device._message_callback, {
+                "method": "properties_changed",
+                "params": [{"siid": 1, "piid": 1, "value": docked_heartbeat}],
             })
         rows = [{"did": "100001", "siid": 1, "piid": 1, "code": 0, "value": heartbeat}]
         state_row = {"did": str(state.value), "code": 0, "value": state_value}
@@ -1910,13 +1918,27 @@ def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
                     client, "_async_update_device", update_then_reconnect,
                 )
             try:
-                if case in {"outside", "raw_idle_normalizes_to_paused"}:
+                if case == "older_docked_heartbeat":
+                    assert (await client.async_get_cached_snapshot()).state == "paused"
+                    device.realtime_properties["1.1"] = {
+                        "value": docked_heartbeat, "last_seen": time.time(),
+                    }
+                    assert (await client.async_get_cached_snapshot()).docked
+                if case in {
+                    "outside",
+                    "raw_idle_normalizes_to_paused",
+                    "older_docked_heartbeat",
+                }:
                     snapshot = await client.async_refresh_video_safety_snapshot()
                     assert snapshot.available
                     assert snapshot.state == "paused"
                     assert camera_stream_block_reason(snapshot) is None
                     assert snapshot.mowing_session_active is None
                     assert snapshot.task_resumable is None
+                    if case == "older_docked_heartbeat":
+                        cached = await client.async_get_cached_snapshot()
+                        assert camera_stream_block_reason(cached) is None
+                        assert cached.task_resumable is None
                     with pytest.raises(DreameLawnMowerConnectionError):
                         await client.async_refresh_authoritative_snapshot()
                 elif case == "idle_blocks_video":

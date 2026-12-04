@@ -248,7 +248,7 @@ class _DreameLawnMowerClientCoreMixin(_DreameLawnMowerClientTransport):
                     return self._snapshot_from_device(
                         current,
                         fresh_task_state=(
-                            video_read is None or video_read.use_task_evidence(current)
+                            video_read is None or video_read.prepare_snapshot(current)
                         ),
                     )
 

@@ -39,7 +39,7 @@ class LidaxVideoStateRead:
     requested_at: float = 0.0
     generation: int = -1
     state: int | None = None
-    heartbeat: object = None
+    heartbeat: dict[str, Any] | None = None
     task_evidence: dict[str, Any] | None = None
 
     def begin(self, device: "DreameMowerDevice") -> None:
@@ -55,7 +55,10 @@ class LidaxVideoStateRead:
     def conflicts_with_realtime(self, device: "DreameMowerDevice") -> bool:
         for key, value in (
             (MOWER_STATE_PROPERTY_KEY, self.state),
-            (MOWER_RAW_STATUS_PROPERTY_KEY, self.heartbeat),
+            (
+                MOWER_RAW_STATUS_PROPERTY_KEY,
+                self.heartbeat["value"] if self.heartbeat is not None else None,
+            ),
         ):
             entry = device.realtime_properties.get(key, {})
             last_seen = entry.get("last_seen")
@@ -67,14 +70,26 @@ class LidaxVideoStateRead:
                 return True
         return False
 
-    def use_task_evidence(self, device: "DreameMowerDevice") -> bool:
-        """Check evidence under the state lock that builds the snapshot."""
+    def prepare_snapshot(self, device: "DreameMowerDevice") -> bool:
+        """Check the read and return whether the snapshot has fresh task evidence."""
         self.require_same_connection(device)
         if self.state is not None:
             if (
-                device.data.get(DreameMowerProperty.STATE.value) == self.state
+                self.heartbeat is not None
+                and device.data.get(DreameMowerProperty.STATE.value) == self.state
                 and not self.conflicts_with_realtime(device)
             ):
+                entry = device.realtime_properties.get(
+                    MOWER_RAW_STATUS_PROPERTY_KEY, {},
+                )
+                last_seen = entry.get("last_seen")
+                if (
+                    not isinstance(last_seen, int | float)
+                    or last_seen <= self.requested_at
+                ):
+                    # Supersede an earlier docked heartbeat in subsequent
+                    # snapshots too. This frame carries no task evidence.
+                    _cache_read_heartbeat(device, self.heartbeat, self.requested_at)
                 return False
         elif (
             self.task_evidence is not None
@@ -170,13 +185,19 @@ def _record_fresh_property_evidence(
     }
     heartbeat = evidence.get("heartbeat")
     if heartbeat is not None:
-        device.realtime_properties[MOWER_RAW_STATUS_PROPERTY_KEY] = {
-            **copy.deepcopy(heartbeat),
-            "source": "property_read",
-            "received_at": observed_at,
-            "last_seen": observed_at,
-        }
+        _cache_read_heartbeat(device, heartbeat, observed_at)
     return observed_at
+
+
+def _cache_read_heartbeat(
+    device: "DreameMowerDevice", heartbeat: dict[str, Any], observed_at: float,
+) -> None:
+    device.realtime_properties[MOWER_RAW_STATUS_PROPERTY_KEY] = {
+        **copy.deepcopy(heartbeat),
+        "source": "property_read",
+        "received_at": observed_at,
+        "last_seen": observed_at,
+    }
 
 
 class _FreshTaskEvidence(TypedDict, total=False):
@@ -248,7 +269,7 @@ def _record_lidax_video_state(
         and heartbeat.raw[12:15] == (1, 0xFF, 0x84)
     ):
         read.state = state
-        read.heartbeat = raw_heartbeat
+        read.heartbeat = heartbeat_rows[0]
         return not read.conflicts_with_realtime(device)
     return False
 
