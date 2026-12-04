@@ -79,6 +79,7 @@ from .runtime_state import (
 
 if TYPE_CHECKING:
     from .device import DreameMowerDevice
+    from .device_property_read import LidaxVideoStateRead
     from .map_visuals import MapRenderStyle
 
 
@@ -160,6 +161,7 @@ class _DreameLawnMowerClientCoreMixin(_DreameLawnMowerClientTransport):
         async def _async_update_device(
             self, *, force_request_properties: bool = False,
             deadline: float | None = None,
+            video_read: LidaxVideoStateRead | None = None,
         ) -> DreameMowerDevice: ...
 
         # Implemented by the map mixin on the concrete client.
@@ -203,18 +205,32 @@ class _DreameLawnMowerClientCoreMixin(_DreameLawnMowerClientTransport):
         self,
         *,
         deadline: float | None = None,
+        for_video: bool = False,
     ) -> DreameLawnMowerSnapshot:
         """Force properties and apply heartbeat reconciliation before decisions."""
         from .client_refresh import _run_state_worker
         from .client_state_reads import read_locked_device_state
+        from .device_property_read import LidaxVideoStateRead
+        from .models import LIDAX_ULTRA_1200_MODEL
 
         cancelled = Event()
+        video_read = (
+            LidaxVideoStateRead()
+            if for_video and self._descriptor.model == LIDAX_ULTRA_1200_MODEL
+            else None
+        )
 
         async def read(_cloud: DreameCloudSession) -> DreameLawnMowerSnapshot:
             try:
-                device = await self._async_update_device(
-                    force_request_properties=True, deadline=deadline,
-                )
+                if video_read is not None:
+                    device = await self._async_update_device(
+                        force_request_properties=True, deadline=deadline,
+                        video_read=video_read,
+                    )
+                else:
+                    device = await self._async_update_device(
+                        force_request_properties=True, deadline=deadline,
+                    )
 
                 def require_active() -> None:
                     if cancelled.is_set() or self._closing:
@@ -228,13 +244,17 @@ class _DreameLawnMowerClientCoreMixin(_DreameLawnMowerClientTransport):
                             "Device changed during snapshot"
                         )
 
+                def snapshot_of(current: DreameMowerDevice) -> DreameLawnMowerSnapshot:
+                    return self._snapshot_from_device(
+                        current,
+                        fresh_task_state=(
+                            video_read is None or video_read.use_task_evidence(current)
+                        ),
+                    )
+
                 def build_snapshot() -> DreameLawnMowerSnapshot:
                     return read_locked_device_state(
-                        device,
-                        lambda current: self._snapshot_from_device(
-                            current, fresh_task_state=True,
-                        ),
-                        require_active,
+                        device, snapshot_of, require_active,
                     )
 
                 async with asyncio.timeout(

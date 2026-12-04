@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from .client_cleanup import OwnedCleanup
     from .cloud_session import DreameCloudSession
     from .device import DreameMowerDevice
+    from .device_property_read import LidaxVideoStateRead
 
 
 async def _run_state_worker[T](operation: Callable[[], T], cancelled: Event) -> T:
@@ -73,6 +74,7 @@ async def async_update_device(
     force_request_properties: bool = False,
     deadline: float | None = None,
     _cleanup: OwnedCleanup | None = None,
+    video_read: LidaxVideoStateRead | None = None,
 ) -> DreameMowerDevice:
     """Use native startup metadata and RPC with owned legacy state callbacks."""
     if _cleanup is not None:
@@ -168,6 +170,8 @@ async def async_update_device(
                         async with protocol.async_rpc_operation(
                             deadline=rpc_deadline,
                         ) as request_id:
+                            if video_read is not None:
+                                video_read.begin(device)
                             results = await cloud.async_read_device_properties(
                                 client._descriptor.did,
                                 protocol._host,
@@ -189,11 +193,14 @@ async def async_update_device(
                     current: DreameMowerDevice,
                 ) -> Generator[DevicePlanEffect, Any]:
                     if properties:
+                        if video_read is not None:
+                            video_read.require_same_connection(current)
                         try:
                             yield from apply_device_property_response_plan(
                                 current,
                                 results,
                                 require_fresh_state=force_request_properties,
+                                video_read=video_read,
                             )
                         except Exception as err:
                             raise DeviceUpdateFailedException(err) from None
