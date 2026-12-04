@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any, TypedDict
 
 from .app_protocol import (
     MOWER_RAW_STATUS_PROPERTY_KEY,
-    MOWER_STATE_PROPERTY_KEY,
     decode_mower_status_blob,
     mower_state_key,
 )
@@ -127,6 +126,24 @@ def _successful_row(rows: Sequence[Mapping[str, Any]]) -> bool:
     )
 
 
+def _property_rows(
+    results: Sequence[object], siid: int, piid: int, *, did: int | None = None,
+) -> list[dict[str, Any]]:
+    return [
+        row for row in results
+        if isinstance(row, dict)
+        and (
+            (row.get("siid"), row.get("piid")) == (siid, piid)
+            or (
+                did is not None
+                and "siid" not in row
+                and "piid" not in row
+                and str(row.get("did")) == str(did)
+            )
+        )
+    ]
+
+
 def docked_idle_heartbeat_from_poll(
     results: object, *, model: str | None, requested_at: float,
 ) -> DreameLawnMowerStatusBlob | None:
@@ -134,20 +151,14 @@ def docked_idle_heartbeat_from_poll(
     if not isinstance(results, list | tuple):
         return None
 
-    def rows_for(key: str) -> list[Mapping[str, Any]]:
-        return [
-            row for row in results
-            if isinstance(row, dict) and f"{row.get('siid')}.{row.get('piid')}" == key
-        ]
-
-    state_rows = rows_for(MOWER_STATE_PROPERTY_KEY)
+    state_rows = _property_rows(results, 2, 1, did=DreameMowerProperty.STATE.value)
     if (
         not _successful_row(state_rows)
         or mower_state_key(state_rows[0]["value"], model=model)
         not in DOCKED_TASK_POLL_STATES
     ):
         return None
-    heartbeat_rows = rows_for(MOWER_RAW_STATUS_PROPERTY_KEY)
+    heartbeat_rows = _property_rows(results, 1, 1)
     if not _successful_row(heartbeat_rows):
         return None
     heartbeat = decode_mower_status_blob(
@@ -172,31 +183,17 @@ def require_fresh_task_properties(
         raise DeviceUpdateFailedException(
             "Fresh mower task properties were not returned."
         )
-    successful = set()
+    successful: dict[DreameMowerProperty, dict[str, Any]] = {}
     for prop in TASK_DECISION_PROPERTIES:
         mapping = property_mapping.get(prop)
         if mapping is None:
             continue
-        matches = [
-            row
-            for row in results
-            if isinstance(row, dict)
-            and (
-                (row.get("siid"), row.get("piid")) == (mapping["siid"], mapping["piid"])
-                or (
-                    "siid" not in row
-                    and "piid" not in row
-                    and str(row.get("did")) == str(prop.value)
-                )
-            )
-        ]
+        matches = _property_rows(
+            results, mapping["siid"], mapping["piid"], did=prop.value,
+        )
         if _successful_row(matches):
-            successful.add(prop)
-    heartbeat_rows = [
-        row
-        for row in results
-        if isinstance(row, dict) and (row.get("siid"), row.get("piid")) == (1, 1)
-    ]
+            successful[prop] = matches[0]
+    heartbeat_rows = _property_rows(results, 1, 1)
     if _successful_row(heartbeat_rows):
         decoded = decode_mower_status_blob(
             heartbeat_rows[0]["value"],
@@ -210,23 +207,8 @@ def require_fresh_task_properties(
             and decoded.task_resumable is not None
         ):
             return {"heartbeat": heartbeat_rows[0]}
-    if successful == TASK_DECISION_PROPERTIES:
-        task_mapping = property_mapping[DreameMowerProperty.TASK_STATUS]
-        task_row = next(
-            row
-            for row in results
-            if isinstance(row, dict)
-            and (
-                (row.get("siid"), row.get("piid"))
-                == (task_mapping["siid"], task_mapping["piid"])
-                or (
-                    "siid" not in row
-                    and "piid" not in row
-                    and str(row.get("did"))
-                    == str(DreameMowerProperty.TASK_STATUS.value)
-                )
-            )
-        )
+    if successful.keys() == TASK_DECISION_PROPERTIES:
+        task_row = successful[DreameMowerProperty.TASK_STATUS]
         return {"legacy_task_status": task_row["value"]}
     raise DeviceUpdateFailedException(
         "Fresh mower task properties were incomplete or rejected."

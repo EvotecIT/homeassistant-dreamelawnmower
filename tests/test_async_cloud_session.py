@@ -1844,10 +1844,11 @@ def test_docked_lidax_refresh_uses_only_confirmed_idle_task_evidence(monkeypatch
             })
         if case == "reconnect":
             await asyncio.to_thread(device._apply_connected_callback)
-        rows = [
-            {"did": str(state.value), "code": 0, "siid": 2, "piid": 1,
-             "value": 1 if case == "moving_reply" else 6},
-        ]
+        state_row = {"did": str(state.value), "code": 0,
+                     "value": 1 if case == "moving_reply" else 6}
+        if case != "missing_mqtt":
+            state_row.update(siid=2, piid=1)
+        rows = [state_row]
         if case not in {"missing_reply", "newer_pause_missing_reply"}:
             rows.append({
                 "did": "100001", "code": 0, "siid": 1, "piid": 1,
