@@ -18,6 +18,7 @@ from .debug import (
     sanitize_debug_data as _sanitize_debug_data,
 )
 from .diagnostic_events import record_diagnostic_event as _record_diagnostic_event
+from .dreame_lawn_mower_client.exceptions import VideoStateEvidenceError
 from .dreame_lawn_mower_client.lan_video import (
     DreameLawnMowerLanVideoEndpoint,
     async_discover_lan_video_endpoint,
@@ -389,10 +390,10 @@ class DreameLawnMowerVideoStartupMixin(_VideoCameraRuntime):
                 "Failed to refresh mower state before video startup: %s",
                 sanitize_diagnostic_text(err),
             )
-            self._set_stream_error(
-                "Could not refresh mower state before starting video.",
-                stage="state_refresh",
-            )
+            message = "Could not refresh mower state before starting video."
+            if isinstance(err, VideoStateEvidenceError):
+                message = f"{message} {err}"
+            self._set_stream_error(message, stage="state_refresh")
             return False
         if snapshot is None or not getattr(snapshot, "available", True):
             self._set_stream_error(

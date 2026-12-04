@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import time
 from collections import deque
 from collections.abc import Callable, Generator
 from typing import TYPE_CHECKING, Any
@@ -30,7 +31,7 @@ class NativeMqttMessages:
         self._client, self._device = client, device
         self._protocol = device._protocol.cloud
         self._loop = asyncio.get_running_loop()
-        self._messages: deque[tuple[int, dict[str, Any] | None]] = deque()
+        self._messages: deque[tuple[int, dict[str, Any] | None, float | None]] = deque()
         self._generation = device._mqtt_generation
         self._task: asyncio.Task[None] | None = None
 
@@ -47,8 +48,11 @@ class NativeMqttMessages:
         if not self._active() or not self._device._ready or self._loop.is_closed():
             return
         try:
+            received_at = time.monotonic()
             snapshot = copy.deepcopy(message)
-            self._dispatch(lambda: self._enqueue(self._generation, snapshot))
+            self._dispatch(
+                lambda: self._enqueue(self._generation, snapshot, received_at)
+            )
         except RuntimeError:
             if not self._loop.is_closed():
                 raise
@@ -71,12 +75,17 @@ class NativeMqttMessages:
     def _enqueue_connected(self) -> None:
         if self._active():
             self._generation += 1
-            self._enqueue(self._generation, None)
+            self._enqueue(self._generation, None, None)
 
-    def _enqueue(self, generation: int, message: dict[str, Any] | None) -> None:
+    def _enqueue(
+        self,
+        generation: int,
+        message: dict[str, Any] | None,
+        received_at: float | None,
+    ) -> None:
         if not self._active():
             return
-        self._messages.append((generation, message))
+        self._messages.append((generation, message, received_at))
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._consume())
             self._client._cloud_read_tasks.add(self._task)
@@ -94,7 +103,7 @@ class NativeMqttMessages:
     async def _consume(self) -> None:
         try:
             while self._messages and self._active():
-                generation, message = self._messages.popleft()
+                generation, message, received_at = self._messages.popleft()
                 try:
                     if message is not None and generation != self._generation:
                         continue
@@ -119,8 +128,12 @@ class NativeMqttMessages:
                     def message_plan(
                         device: DreameMowerDevice,
                         current_message: dict[str, Any] = message,
+                        message_received_at: float | None = received_at,
                     ) -> Generator[DevicePlanEffect, Any]:
-                        return device._message_plan(current_message)
+                        return device._message_plan(
+                            current_message,
+                            mqtt_received_monotonic=message_received_at,
+                        )
 
                     def require_device(
                         device: DreameMowerDevice,

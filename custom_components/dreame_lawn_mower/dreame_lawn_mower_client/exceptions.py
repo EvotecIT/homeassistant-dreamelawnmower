@@ -33,6 +33,10 @@ class DreameLawnMowerConnectionError(DreameLawnMowerError):
     """Connection or update failure."""
 
 
+class VideoStateEvidenceError(DreameLawnMowerConnectionError):
+    """Video preflight rejection with a diagnostic message safe to share."""
+
+
 class DreameLawnMowerCommandRejectedError(DreameLawnMowerConnectionError):
     """The mower explicitly rejected a state-changing app command."""
 

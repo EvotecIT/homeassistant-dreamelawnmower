@@ -20,6 +20,7 @@ from .exceptions import (
     DeviceException,
     DeviceUpdateFailedException,
     DreameLawnMowerConnectionError,
+    VideoStateEvidenceError,
 )
 
 if TYPE_CHECKING:
@@ -202,6 +203,8 @@ async def async_update_device(
                                 require_fresh_state=force_request_properties,
                                 video_read=video_read,
                             )
+                        except VideoStateEvidenceError:
+                            raise
                         except Exception as err:
                             raise DeviceUpdateFailedException(err) from None
                     yield from current._finish_update_plan()

@@ -212,10 +212,17 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
         if self._native_message_receiver is not None:
             self._native_message_receiver(message)
             return
+        mqtt_received_monotonic = time.monotonic()
         with self._state_lock:
-            run_device_plan(self, self._message_plan(message))
+            run_device_plan(
+                self, self._message_plan(
+                    message, mqtt_received_monotonic=mqtt_received_monotonic,
+                ),
+            )
 
-    def _message_plan(self, message: dict[str, Any]) -> Generator[DevicePlanEffect, Any, None]:
+    def _message_plan(
+        self, message: dict[str, Any], *, mqtt_received_monotonic: float | None = None,
+    ) -> Generator[DevicePlanEffect, Any, None]:
         """Apply message state before I/O; notify after its maps are applied."""
         if not self._ready:
             return
@@ -258,6 +265,7 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                         self._remember_realtime_property(
                             param,
                             matched_property,
+                            mqtt_received_monotonic=mqtt_received_monotonic,
                         )
                         or external_realtime_changed
                     )
@@ -517,6 +525,8 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
         self,
         payload: dict[str, Any],
         property_enum: DreameMowerProperty | None,
+        *,
+        mqtt_received_monotonic: float | None = None,
     ) -> bool:
         """Store an MQTT property and report relevant external state changes."""
         siid = payload.get("siid")
@@ -574,6 +584,11 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
             "last_seen": received_at,
             "changed_at": changed_at,
         }
+        if (
+            key in (MOWER_STATE_PROPERTY_KEY, MOWER_RAW_STATUS_PROPERTY_KEY)
+            and mqtt_received_monotonic is not None
+        ):
+            entry["mqtt_received_monotonic"] = mqtt_received_monotonic
         if key == MOWER_STATE_PROPERTY_KEY:
             active_states = {"mowing", "paused", "error"}
             info = getattr(self, "info", None)

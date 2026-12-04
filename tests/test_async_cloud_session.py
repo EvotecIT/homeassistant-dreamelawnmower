@@ -1807,12 +1807,16 @@ def test_authoritative_native_read_rejects_incomplete_evidence(monkeypatch, fail
 
 @pytest.mark.parametrize(
     "case",
-    ["outside", "older_docked_heartbeat", "older_resumable_heartbeat",
-     "newer_docked_heartbeat",
+    ["outside", "paused_without_saved_map", "newer_equivalent_outside",
+     "fresh_realtime_heartbeat", "stale_realtime_heartbeat", "queued_before_read",
+     "older_docked_heartbeat", "older_resumable_heartbeat",
+     "newer_docked_heartbeat", "clock_rollback_dock",
      "raw_idle_normalizes_to_paused", "idle_blocks_video", "docked",
      "returning", "missing_state",
-     "duplicate_state", "wrong_heartbeat", "other_model", "newer_state",
-     "repeated_returning", "reconnect_before_snapshot", "fresh_legacy_task"],
+     "duplicate_state", "wrong_heartbeat", "wrong_heartbeat_with_realtime",
+     "other_model", "newer_state",
+     "repeated_returning", "clock_rollback_return",
+     "reconnect_before_snapshot", "fresh_legacy_task"],
 )
 def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
     monkeypatch, case,
@@ -1820,6 +1824,7 @@ def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
     import time
 
     from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
+        client_mqtt_messages,
         device_property_read,
         device_types,
     )
@@ -1835,6 +1840,12 @@ def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
     mower_state = device_types.DreameMowerState
     heartbeat = [0xCE] + [0] * 19 + [0xCE]
     heartbeat[11:15] = [70, 1, 0xFF, 0x84]
+    paused_outside_heartbeat = heartbeat.copy()
+    paused_outside_heartbeat[11:15] = [98, 3, 0xFF, 0x04]
+    outside_message = {
+        "method": "properties_changed",
+        "params": [{"siid": 1, "piid": 1, "value": paused_outside_heartbeat}],
+    }
     docked_heartbeat = heartbeat.copy()
     docked_heartbeat[14] = 0x80
     paused_at_dock_heartbeat = heartbeat.copy()
@@ -1845,10 +1856,20 @@ def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
         "docked": mower_state.CHARGING,
         "returning": mower_state.RETURNING,
     }.get(case, mower_state.PAUSED)
-    if case == "wrong_heartbeat":
+    if case in {"wrong_heartbeat", "wrong_heartbeat_with_realtime"}:
         heartbeat[14] = 0x85
     monkeypatch.setattr(DreameMowerDevice, "cloud_connected", property(lambda _: True))
     monkeypatch.setattr(DreameMowerDevice, "device_connected", property(lambda _: True))
+
+    async def publish_during_request(siid, piid, value):
+        with monkeypatch.context() as mqtt_clock:
+            if case.startswith("clock_rollback_"):
+                earlier = time.time() - 60
+                mqtt_clock.setattr(time, "time", lambda: earlier)
+            await asyncio.to_thread(device._message_callback, {
+                "method": "properties_changed",
+                "params": [{"siid": siid, "piid": piid, "value": value}],
+            })
 
     async def handler(request):
         if request.path == strings[17]:
@@ -1858,17 +1879,32 @@ def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
         requested = payload["data"]["params"]
         assert {"did": str(state.value), "siid": 2, "piid": 1} in requested
         assert {"did": "100001", "siid": 1, "piid": 1} in requested
-        if case in {"newer_state", "repeated_returning"}:
-            await asyncio.to_thread(device._message_callback, {
-                "method": "properties_changed",
-                "params": [{"siid": 2, "piid": 1, "value": mower_state.RETURNING}],
+        if case in {"newer_state", "repeated_returning", "clock_rollback_return"}:
+            await publish_during_request(2, 1, mower_state.RETURNING)
+        if case in {"newer_docked_heartbeat", "clock_rollback_dock"}:
+            await publish_during_request(1, 1, docked_heartbeat)
+        if case in {
+            "newer_equivalent_outside", "fresh_realtime_heartbeat",
+            "wrong_heartbeat_with_realtime",
+        }:
+            await asyncio.to_thread(device._message_callback, outside_message)
+        if case in {"fresh_realtime_heartbeat", "queued_before_read"}:
+            release_messages.set()
+            assert message_owner._task is not None
+            await asyncio.wait_for(message_owner._task, 2)
+        rows = []
+        if case not in {
+            "fresh_realtime_heartbeat",
+            "stale_realtime_heartbeat",
+            "queued_before_read",
+        }:
+            rows.append({
+                "did": "100001", "siid": 1, "piid": 1, "code": 0,
+                "value": (
+                    paused_outside_heartbeat if case == "paused_without_saved_map"
+                    else heartbeat
+                ),
             })
-        if case == "newer_docked_heartbeat":
-            await asyncio.to_thread(device._message_callback, {
-                "method": "properties_changed",
-                "params": [{"siid": 1, "piid": 1, "value": docked_heartbeat}],
-            })
-        rows = [{"did": "100001", "siid": 1, "piid": 1, "code": 0, "value": heartbeat}]
         state_row = {"did": str(state.value), "code": 0, "value": state_value}
         if case != "missing_state":
             rows.append(state_row)
@@ -1887,7 +1923,7 @@ def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
         return web.json_response({"code": 0, "data": {"result": rows}})
 
     async def scenario():
-        nonlocal device
+        nonlocal device, message_owner, release_messages
         async with server(monkeypatch, handler), ClientSession() as session:
             client = DreameLawnMowerClient(
                 **{**OPTIONS, "account_type": "mova"},
@@ -1903,12 +1939,26 @@ def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
             device.available = True
             device.data = {
                 state.value: (
-                    mower_state.RETURNING if case == "repeated_returning"
+                    mower_state.RETURNING
+                    if case in {"repeated_returning", "clock_rollback_return"}
                     else mower_state.PAUSED
                 )
             }
             device._last_settings_request = time.time()
             monkeypatch.setattr(device, "schedule_update", lambda *_args: None)
+            if case in {"fresh_realtime_heartbeat", "queued_before_read"}:
+                release_messages = asyncio.Event()
+                message_owner = client_mqtt_messages.NativeMqttMessages(client, device)
+                device._native_message_receiver = message_owner.request
+                consume = message_owner._consume
+
+                async def consume_during_request():
+                    await release_messages.wait()
+                    await consume()
+
+                monkeypatch.setattr(message_owner, "_consume", consume_during_request)
+                if case == "queued_before_read":
+                    message_owner.request(outside_message)
             if case == "reconnect_before_snapshot":
                 update = client._async_update_device
 
@@ -1921,6 +1971,12 @@ def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
                     client, "_async_update_device", update_then_reconnect,
                 )
             try:
+                if case == "stale_realtime_heartbeat":
+                    device.realtime_properties["1.1"] = {
+                        "value": paused_outside_heartbeat,
+                        "last_seen": time.time() - 60,
+                        "mqtt_received_monotonic": time.monotonic() - 60,
+                    }
                 if case in {"older_docked_heartbeat", "older_resumable_heartbeat"}:
                     assert (await client.async_get_cached_snapshot()).state == "paused"
                     device.realtime_properties["1.1"] = {
@@ -1934,6 +1990,9 @@ def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
                     assert (await client.async_get_cached_snapshot()).docked
                 if case in {
                     "outside",
+                    "paused_without_saved_map",
+                    "newer_equivalent_outside",
+                    "fresh_realtime_heartbeat",
                     "raw_idle_normalizes_to_paused",
                     "older_docked_heartbeat",
                     "older_resumable_heartbeat",
@@ -1942,6 +2001,8 @@ def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
                     assert snapshot.available
                     assert snapshot.state == "paused"
                     assert camera_stream_block_reason(snapshot) is None
+                    if case == "paused_without_saved_map":
+                        assert not snapshot.raw_attributes.get("has_saved_map")
                     if case == "older_resumable_heartbeat":
                         status = await client.async_get_status_blob(
                             refresh=True, include_cloud=True,
@@ -1972,13 +2033,19 @@ def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
                     snapshot = await client.async_refresh_video_safety_snapshot()
                     assert snapshot.task_status_source == "fresh_legacy_properties"
                     assert snapshot.task_resumable is False
+                elif case in {"stale_realtime_heartbeat", "queued_before_read"}:
+                    with pytest.raises(
+                        DreameLawnMowerConnectionError,
+                        match="No current mower heartbeat was returned",
+                    ):
+                        await client.async_refresh_video_safety_snapshot()
                 else:
                     with pytest.raises(DreameLawnMowerConnectionError):
                         await client.async_refresh_video_safety_snapshot()
             finally:
                 await client.async_close()
 
-    device = None
+    device = message_owner = release_messages = None
     asyncio.run(scenario())
 
 
