@@ -275,6 +275,7 @@ def test_family_name_does_not_guess_across_brands_or_invalid_identifiers(
         ("mova.mower.g2405b", "MOVA 600 Kit"),
         ("mova.mower.g2405c", "MOVA 1000"),
         ("mova.mower.g2529b", "LiDAX Ultra 800"),
+        ("mova.mower.g2529d", "LiDAX Ultra 1200"),
         ("mova.mower.g2552", "VIAX 250"),
         ("mova.mower.g2583", "VIAX 500"),
     ],

@@ -620,7 +620,7 @@ class DreameLawnMowerCoordinator(
         for _attempt in range(2):
             async with self._device_refresh_lock:
                 try:
-                    snapshot = await self.client.async_refresh_authoritative_snapshot()
+                    snapshot = await self.client.async_refresh_video_safety_snapshot()
                 except Exception as err:
                     self._record_connectivity_failure(err)
                     raise

@@ -238,6 +238,7 @@ from .vector_map import vector_map_to_summary as vector_map_to_summary
 if _typing.TYPE_CHECKING:
     from .client_mqtt_connection import NativeMqttConnection as _NativeMqttConnection
     from .client_update_scheduler import NativeDeviceUpdates as _NativeDeviceUpdates
+    from .device_property_read import LidaxVideoStateRead
     from .map_visuals import MapRenderStyle
     from .models import DreameLawnMowerCameraFeatureSupport as _CameraFeatureSupport
     from .models import DreameLawnMowerCameraStreamRuntimeInputs as _CameraRuntimeInputs
@@ -655,6 +656,10 @@ class DreameLawnMowerClient(
         """Force a device-property read for a safety-critical decision."""
         return await self._async_refresh_authoritative_snapshot(deadline=deadline)
 
+    async def async_refresh_video_safety_snapshot(self) -> DreameLawnMowerSnapshot:
+        """Read fresh physical state for the live-video startup gate."""
+        return await self._async_refresh_authoritative_snapshot(for_video=True)
+
     async def _async_get_cached_start_mowing_session_identity(self) -> bool | None:
         """Read the device's current start branch under its MQTT state lock."""
         from .client_core import _device_start_session_identity
@@ -675,12 +680,14 @@ class DreameLawnMowerClient(
     async def _async_update_device(
         self, *, force_request_properties: bool = False,
         deadline: float | None = None,
+        video_read: LidaxVideoStateRead | None = None,
     ) -> DreameMowerDevice:
         """Use native polling while retaining owned synchronous startup."""
         from .client_refresh import async_update_device
 
         return await async_update_device(
             self, force_request_properties=force_request_properties, deadline=deadline,
+            video_read=video_read,
         )
 
     async def async_refresh(self) -> DreameLawnMowerSnapshot:

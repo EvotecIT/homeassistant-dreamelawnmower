@@ -31,6 +31,7 @@ REALTIME_STATE_PROPERTY_KEY = "2.1"
 REALTIME_ERROR_PROPERTY_KEY = "2.2"
 REALTIME_TASK_STATUS_PROPERTY_KEY = "4.7"
 REALTIME_SETTINGS_PROPERTY_KEY = "2.51"
+LIDAX_ULTRA_1200_MODEL = "mova.mower.g2529d"
 
 MODEL_NAME_MAP = {
     "dreame.mower.p2255": "A1",
@@ -47,6 +48,7 @@ MODEL_NAME_MAP = {
     "mova.mower.g2420b": "VIAX 300",
     "mova.mower.g2529b": "LiDAX Ultra 800",
     "mova.mower.g2529c": "LiDAX Ultra 1000",
+    LIDAX_ULTRA_1200_MODEL: "LiDAX Ultra 1200",
     "mova.mower.g2529f": "LiDAX Ultra 2000",
     "mova.mower.g2552": "VIAX 250",
     "mova.mower.g2583": "VIAX 500",
@@ -553,6 +555,9 @@ class DreameLawnMowerSnapshot:
     capabilities: tuple[str, ...] = field(default_factory=tuple)
     raw_attributes: Mapping[str, Any] = field(default_factory=dict, repr=False)
     raw_info: Mapping[str, Any] = field(default_factory=dict, repr=False)
+    _confirmed_outside_station_at: float | None = field(
+        default=None, repr=False, compare=False,
+    )
 
     @property
     def mower_state(self) -> str:

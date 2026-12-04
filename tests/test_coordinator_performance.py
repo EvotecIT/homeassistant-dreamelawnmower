@@ -234,7 +234,7 @@ def test_video_safety_refresh_retries_snapshot_that_is_already_stale() -> None:
                     "Video safety must not use the ordinary cached refresh."
                 )
             ),
-            async_refresh_authoritative_snapshot=AsyncMock(
+            async_refresh_video_safety_snapshot=AsyncMock(
                 side_effect=(stale_snapshot, current_snapshot)
             ),
         )
@@ -245,7 +245,7 @@ def test_video_safety_refresh_retries_snapshot_that_is_already_stale() -> None:
 
         assert result is current_snapshot
         assert (
-            coordinator.client.async_refresh_authoritative_snapshot.await_count
+            coordinator.client.async_refresh_video_safety_snapshot.await_count
             == 2
         )
         coordinator.client.async_refresh.assert_not_awaited()
@@ -278,7 +278,7 @@ def test_video_safety_refresh_applies_replacement_mission_boundary() -> None:
         coordinator._device_snapshot_generations = {}
         coordinator.runtime_telemetry_cache = cache
         coordinator.client = SimpleNamespace(
-            async_refresh_authoritative_snapshot=AsyncMock(return_value=replacement),
+            async_refresh_video_safety_snapshot=AsyncMock(return_value=replacement),
         )
 
         with patch.object(DataUpdateCoordinator, "async_set_updated_data") as publish:
@@ -352,7 +352,7 @@ def test_newer_video_safety_snapshot_blocks_foreground_runtime_side_effects() ->
         coordinator.runtime_telemetry_cache = runtime_cache
         coordinator.client = SimpleNamespace(
             async_refresh=refresh_snapshot,
-            async_refresh_authoritative_snapshot=refresh_snapshot,
+            async_refresh_video_safety_snapshot=refresh_snapshot,
             async_get_current_app_map_index=AsyncMock(return_value=2),
             async_get_runtime_status_blob=refresh_runtime,
             update_runtime_live_tracking=Mock(),

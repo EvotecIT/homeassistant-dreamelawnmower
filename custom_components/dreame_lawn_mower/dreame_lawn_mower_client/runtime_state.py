@@ -63,6 +63,20 @@ def snapshot_with_heartbeat_task_state(
     state_changed_at: float | None = None,
 ) -> DreameLawnMowerSnapshot:
     """Apply heartbeat-confirmed task and physical docking state."""
+    outside_at = snapshot._confirmed_outside_station_at
+    if outside_at is not None and status_blob.heartbeat_docked is True:
+        now = time.time() if observed_at is None else observed_at
+        heartbeat_at = _heartbeat_event_at(status_blob)
+        if (
+            heartbeat_at is not None
+            and heartbeat_at <= outside_at
+            and 0 <= now - outside_at <= _INACTIVE_HEARTBEAT_MAX_AGE_SECONDS
+        ):
+            # The newer property read confirms physical location only. Keep
+            # resumable task evidence available even when the dock flag is old.
+            if status_blob.mowing_session_active is not True:
+                return snapshot
+            status_blob = replace(status_blob, heartbeat_docked=None)
     task_status = status_blob.task_status
     heartbeat_may_weaken_active_state = (
         status_blob.mowing_session_active is False

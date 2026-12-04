@@ -79,6 +79,7 @@ from .runtime_state import (
 
 if TYPE_CHECKING:
     from .device import DreameMowerDevice
+    from .device_property_read import LidaxVideoStateRead
     from .map_visuals import MapRenderStyle
 
 
@@ -160,6 +161,7 @@ class _DreameLawnMowerClientCoreMixin(_DreameLawnMowerClientTransport):
         async def _async_update_device(
             self, *, force_request_properties: bool = False,
             deadline: float | None = None,
+            video_read: LidaxVideoStateRead | None = None,
         ) -> DreameMowerDevice: ...
 
         # Implemented by the map mixin on the concrete client.
@@ -169,6 +171,9 @@ class _DreameLawnMowerClientCoreMixin(_DreameLawnMowerClientTransport):
         ) -> DreameLawnMowerMapView: ...
 
     _latest_snapshot: DreameLawnMowerSnapshot | None
+    _lidax_video_observation: (
+        tuple[DreameMowerDevice, LidaxVideoStateRead] | None
+    ) = None
     _runtime_geometry_lock: RLock
     _latest_cloud_device_info: Mapping[str, Any] | None
     _cloud_device_info_refreshed_at: float
@@ -203,18 +208,32 @@ class _DreameLawnMowerClientCoreMixin(_DreameLawnMowerClientTransport):
         self,
         *,
         deadline: float | None = None,
+        for_video: bool = False,
     ) -> DreameLawnMowerSnapshot:
         """Force properties and apply heartbeat reconciliation before decisions."""
         from .client_refresh import _run_state_worker
         from .client_state_reads import read_locked_device_state
+        from .device_property_read import LidaxVideoStateRead
+        from .models import LIDAX_ULTRA_1200_MODEL
 
         cancelled = Event()
+        video_read = (
+            LidaxVideoStateRead()
+            if for_video and self._descriptor.model == LIDAX_ULTRA_1200_MODEL
+            else None
+        )
 
         async def read(_cloud: DreameCloudSession) -> DreameLawnMowerSnapshot:
             try:
-                device = await self._async_update_device(
-                    force_request_properties=True, deadline=deadline,
-                )
+                if video_read is not None:
+                    device = await self._async_update_device(
+                        force_request_properties=True, deadline=deadline,
+                        video_read=video_read,
+                    )
+                else:
+                    device = await self._async_update_device(
+                        force_request_properties=True, deadline=deadline,
+                    )
 
                 def require_active() -> None:
                     if cancelled.is_set() or self._closing:
@@ -228,13 +247,20 @@ class _DreameLawnMowerClientCoreMixin(_DreameLawnMowerClientTransport):
                             "Device changed during snapshot"
                         )
 
+                def snapshot_of(current: DreameMowerDevice) -> DreameLawnMowerSnapshot:
+                    fresh_task_state = True
+                    if video_read is not None:
+                        fresh_task_state = video_read.use_task_evidence(current)
+                        self._lidax_video_observation = (
+                            None if fresh_task_state else (current, video_read)
+                        )
+                    return self._snapshot_from_device(
+                        current, fresh_task_state=fresh_task_state,
+                    )
+
                 def build_snapshot() -> DreameLawnMowerSnapshot:
                     return read_locked_device_state(
-                        device,
-                        lambda current: self._snapshot_from_device(
-                            current, fresh_task_state=True,
-                        ),
-                        require_active,
+                        device, snapshot_of, require_active,
                     )
 
                 async with asyncio.timeout(
@@ -301,6 +327,15 @@ class _DreameLawnMowerClientCoreMixin(_DreameLawnMowerClientTransport):
                 device,
                 previous_snapshot=getattr(self, "_latest_snapshot", None),
             )
+            video_observation = self._lidax_video_observation
+            if not fresh_task_state and video_observation is not None:
+                source_device, video_read = video_observation
+                if source_device is device and video_read.matches_live_state(device):
+                    snapshot = replace(
+                        snapshot, _confirmed_outside_station_at=video_read.requested_at,
+                    )
+                else:
+                    self._lidax_video_observation = None
             observed_at = time.time()
             runtime_signature = _raw_runtime_state_signature(snapshot)
             if getattr(self, "_raw_runtime_state_signature", None) != runtime_signature:

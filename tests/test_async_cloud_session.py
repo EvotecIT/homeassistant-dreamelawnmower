@@ -1806,6 +1806,183 @@ def test_authoritative_native_read_rejects_incomplete_evidence(monkeypatch, fail
 
 
 @pytest.mark.parametrize(
+    "case",
+    ["outside", "older_docked_heartbeat", "older_resumable_heartbeat",
+     "newer_docked_heartbeat",
+     "raw_idle_normalizes_to_paused", "idle_blocks_video", "docked",
+     "returning", "missing_state",
+     "duplicate_state", "wrong_heartbeat", "other_model", "newer_state",
+     "repeated_returning", "reconnect_before_snapshot", "fresh_legacy_task"],
+)
+def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
+    monkeypatch, case,
+):
+    import time
+
+    from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
+        device_property_read,
+        device_types,
+    )
+    from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device import (
+        DreameMowerDevice,
+    )
+    from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.models import (
+        camera_stream_block_reason,
+    )
+
+    strings = cloud_strings("mova")
+    state = device_types.DreameMowerProperty.STATE
+    mower_state = device_types.DreameMowerState
+    heartbeat = [0xCE] + [0] * 19 + [0xCE]
+    heartbeat[11:15] = [70, 1, 0xFF, 0x84]
+    docked_heartbeat = heartbeat.copy()
+    docked_heartbeat[14] = 0x80
+    paused_at_dock_heartbeat = heartbeat.copy()
+    paused_at_dock_heartbeat[12:15] = [5, 36, 0]
+    state_value = {
+        "raw_idle_normalizes_to_paused": mower_state.IDLE,
+        "idle_blocks_video": mower_state.IDLE,
+        "docked": mower_state.CHARGING,
+        "returning": mower_state.RETURNING,
+    }.get(case, mower_state.PAUSED)
+    if case == "wrong_heartbeat":
+        heartbeat[14] = 0x85
+    monkeypatch.setattr(DreameMowerDevice, "cloud_connected", property(lambda _: True))
+    monkeypatch.setattr(DreameMowerDevice, "device_connected", property(lambda _: True))
+
+    async def handler(request):
+        if request.path == strings[17]:
+            return web.json_response(login_response(strings))
+        payload = await request.json()
+        assert payload["data"]["method"] == "get_properties"
+        requested = payload["data"]["params"]
+        assert {"did": str(state.value), "siid": 2, "piid": 1} in requested
+        assert {"did": "100001", "siid": 1, "piid": 1} in requested
+        if case in {"newer_state", "repeated_returning"}:
+            await asyncio.to_thread(device._message_callback, {
+                "method": "properties_changed",
+                "params": [{"siid": 2, "piid": 1, "value": mower_state.RETURNING}],
+            })
+        if case == "newer_docked_heartbeat":
+            await asyncio.to_thread(device._message_callback, {
+                "method": "properties_changed",
+                "params": [{"siid": 1, "piid": 1, "value": docked_heartbeat}],
+            })
+        rows = [{"did": "100001", "siid": 1, "piid": 1, "code": 0, "value": heartbeat}]
+        state_row = {"did": str(state.value), "code": 0, "value": state_value}
+        if case != "missing_state":
+            rows.append(state_row)
+        if case == "duplicate_state":
+            rows.append(state_row.copy())
+        if case == "idle_blocks_video":
+            rows.append({
+                "did": str(device_types.DreameMowerProperty.STATUS.value),
+                "code": 0, "value": device_types.DreameMowerStatus.IDLE,
+            })
+        if case == "fresh_legacy_task":
+            rows.extend(
+                {"did": str(prop.value), "code": 0, "value": 0}
+                for prop in device_property_read.TASK_DECISION_PROPERTIES - {state}
+            )
+        return web.json_response({"code": 0, "data": {"result": rows}})
+
+    async def scenario():
+        nonlocal device
+        async with server(monkeypatch, handler), ClientSession() as session:
+            client = DreameLawnMowerClient(
+                **{**OPTIONS, "account_type": "mova"},
+                descriptor=DreameLawnMowerDescriptor(
+                    did="42", name="Garden",
+                    model=("mova.mower.g2529c" if case == "other_model"
+                           else "mova.mower.g2529d"),
+                    display_model="LiDAX Ultra", account_type="mova", country="eu",
+                ), session=session,
+            )
+            device = client._ensure_device()
+            device._ready = True
+            device.available = True
+            device.data = {
+                state.value: (
+                    mower_state.RETURNING if case == "repeated_returning"
+                    else mower_state.PAUSED
+                )
+            }
+            device._last_settings_request = time.time()
+            monkeypatch.setattr(device, "schedule_update", lambda *_args: None)
+            if case == "reconnect_before_snapshot":
+                update = client._async_update_device
+
+                async def update_then_reconnect(**options):
+                    result = await update(**options)
+                    await asyncio.to_thread(device._apply_connected_callback)
+                    return result
+
+                monkeypatch.setattr(
+                    client, "_async_update_device", update_then_reconnect,
+                )
+            try:
+                if case in {"older_docked_heartbeat", "older_resumable_heartbeat"}:
+                    assert (await client.async_get_cached_snapshot()).state == "paused"
+                    device.realtime_properties["1.1"] = {
+                        "value": (
+                            paused_at_dock_heartbeat
+                            if case == "older_resumable_heartbeat"
+                            else docked_heartbeat
+                        ),
+                        "last_seen": time.time(),
+                    }
+                    assert (await client.async_get_cached_snapshot()).docked
+                if case in {
+                    "outside",
+                    "raw_idle_normalizes_to_paused",
+                    "older_docked_heartbeat",
+                    "older_resumable_heartbeat",
+                }:
+                    snapshot = await client.async_refresh_video_safety_snapshot()
+                    assert snapshot.available
+                    assert snapshot.state == "paused"
+                    assert camera_stream_block_reason(snapshot) is None
+                    if case == "older_resumable_heartbeat":
+                        status = await client.async_get_status_blob(
+                            refresh=True, include_cloud=True,
+                        )
+                        assert status is not None and status.task_resumable is True
+                    else:
+                        assert snapshot.mowing_session_active is None
+                        assert snapshot.task_resumable is None
+                    if case in {"older_docked_heartbeat", "older_resumable_heartbeat"}:
+                        cached = await client.async_get_cached_snapshot()
+                        assert camera_stream_block_reason(cached) is None
+                    if case == "older_docked_heartbeat":
+                        await asyncio.to_thread(device._message_callback, {
+                            "method": "properties_changed",
+                            "params": [
+                                {"siid": 1, "piid": 1, "value": docked_heartbeat},
+                            ],
+                        })
+                        redocked = await client.async_get_cached_snapshot()
+                        assert "docked" in (camera_stream_block_reason(redocked) or "")
+                    with pytest.raises(DreameLawnMowerConnectionError):
+                        await client.async_refresh_authoritative_snapshot()
+                elif case == "idle_blocks_video":
+                    snapshot = await client.async_refresh_video_safety_snapshot()
+                    assert snapshot.state == "idle"
+                    assert "docked" in (camera_stream_block_reason(snapshot) or "")
+                elif case == "fresh_legacy_task":
+                    snapshot = await client.async_refresh_video_safety_snapshot()
+                    assert snapshot.task_status_source == "fresh_legacy_properties"
+                    assert snapshot.task_resumable is False
+                else:
+                    with pytest.raises(DreameLawnMowerConnectionError):
+                        await client.async_refresh_video_safety_snapshot()
+            finally:
+                await client.async_close()
+
+    device = None
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
     "case", ["missing_mqtt", "expired_mqtt", "missing_reply", "paused_reply",
              "moving_reply", "newer_pause", "newer_pause_missing_reply", "reconnect",
              "standby_gap", "repeated_charging", "newer_redock", "native_redock",
