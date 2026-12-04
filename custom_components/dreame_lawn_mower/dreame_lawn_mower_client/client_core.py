@@ -69,6 +69,7 @@ from .payload_utils import (
 )
 from .runtime_state import (
     RESUME_MOWING_REQUEST,
+    needs_docked_task_evidence,
     snapshot_with_heartbeat_task_state,
 )
 
@@ -168,6 +169,10 @@ class _DreameLawnMowerClientCoreMixin(_DreameLawnMowerClientTransport):
     _latest_cloud_device_info: Mapping[str, Any] | None
     _cloud_device_info_refreshed_at: float
     _cloud_device_info_error: DreameLawnMowerError | None
+    _polled_docked_heartbeat: (
+        tuple[DreameMowerDevice, int, dict[str, Any] | None, DreameLawnMowerStatusBlob]
+        | None
+    ) = None
 
     async def _async_reconcile_ambiguous_mutation(
         self,
@@ -357,6 +362,24 @@ class _DreameLawnMowerClientCoreMixin(_DreameLawnMowerClientTransport):
                     observed_at=observed_at,
                     active_state_observed_at=active_state_observed_at,
                 )
+            polled = getattr(self, "_polled_docked_heartbeat", None)
+            if not fresh_task_state and polled is not None:
+                source_device, generation, realtime_heartbeat, heartbeat = polled
+                if (
+                    source_device is device
+                    and generation == getattr(device, "_mqtt_generation", None)
+                    and realtime_heartbeat is device.realtime_properties.get(
+                        MOWER_RAW_STATUS_PROPERTY_KEY
+                    )
+                    and needs_docked_task_evidence(snapshot)
+                    and not device.status.running
+                ):
+                    snapshot = snapshot_with_heartbeat_task_state(
+                        snapshot, heartbeat, observed_at=observed_at,
+                        active_state_observed_at=active_state_observed_at,
+                    )
+                else:
+                    self._polled_docked_heartbeat = None
         with self._runtime_geometry_lock:
             self._latest_snapshot = snapshot
         return snapshot

@@ -211,12 +211,14 @@ from .point_cloud_policy import (
 from .point_cloud_trace import PointCloudTrace as _PointCloudTrace
 from .point_cloud_trace import active_point_cloud_trace as _active_point_cloud_trace
 from .position_tracking import MowerPositionTracker as _MowerPositionTracker
-from .runtime_state import RESUME_MOWING_REQUEST as RESUME_MOWING_REQUEST
 from .runtime_state import (
+    DOCKED_TASK_POLL_MODEL,
+    needs_docked_task_evidence,
     snapshot_session_control_state,
     snapshot_with_cloud_presence,
     snapshot_with_heartbeat_task_state,
 )
+from .runtime_state import RESUME_MOWING_REQUEST as RESUME_MOWING_REQUEST
 from .schedule import EMPTY_SCHEDULE_VERSION as EMPTY_SCHEDULE_VERSION
 from .schedule import (
     SCHEDULE_CHUNK_SIZE,
@@ -719,7 +721,10 @@ class DreameLawnMowerClient(
             token=getattr(device, "token", None) or self._descriptor.token,
             raw=self._descriptor.raw,
         )
-        from .client_state_reads import async_read_device_state
+        from .client_state_reads import (
+            async_poll_docked_task_state,
+            async_read_device_state,
+        )
 
         def snapshot_current(current: Any) -> DreameLawnMowerSnapshot:
             if current is not device:
@@ -746,6 +751,12 @@ class DreameLawnMowerClient(
                     None,
                 ),
             )
+
+        if (
+            self._descriptor.model == DOCKED_TASK_POLL_MODEL
+            and needs_docked_task_evidence(snapshot)
+        ):
+            snapshot = await async_poll_docked_task_state(self, device, snapshot)
 
         try:
             cloud_device_info = await self._async_get_cached_cloud_device_info()

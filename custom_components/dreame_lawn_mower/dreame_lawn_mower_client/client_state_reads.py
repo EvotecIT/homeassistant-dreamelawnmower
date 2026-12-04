@@ -9,13 +9,25 @@ from collections.abc import Callable
 from threading import Event
 from typing import TYPE_CHECKING, Any
 
+from .app_protocol import MOWER_RAW_STATUS_PROPERTY_KEY
 from .client_refresh import _run_state_worker
-from .exceptions import DreameLawnMowerConnectionError
+from .device_property_read import (
+    build_device_property_request,
+    docked_idle_heartbeat_from_poll,
+)
+from .device_types import DreameMowerProperty
+from .exceptions import DreameLawnMowerConnectionError, DreameLawnMowerError
+from .runtime_state import needs_docked_task_evidence
 
 if TYPE_CHECKING:
     from .client import DreameLawnMowerClient
     from .cloud_session import DreameCloudSession
     from .device import DreameMowerDevice
+    from .models import DreameLawnMowerSnapshot, DreameLawnMowerStatusBlob
+
+
+_DOCKED_TASK_POLL_TIMEOUT_SECONDS = 3.0
+_DOCKED_TASK_SNAPSHOT_TIMEOUT_SECONDS = 1.0
 
 
 def read_locked_device_state[T](
@@ -108,3 +120,63 @@ async def async_read_cached_property[T](
         return decode_cloud(response)
 
     return await client._async_cloud_read(read)
+
+
+async def async_poll_docked_task_state(
+    client: DreameLawnMowerClient,
+    device: DreameMowerDevice,
+    snapshot: DreameLawnMowerSnapshot,
+) -> DreameLawnMowerSnapshot:
+    """Recover missing standby evidence through a bounded, read-only RPC."""
+    deadline = time.monotonic() + _DOCKED_TASK_POLL_TIMEOUT_SECONDS
+    generation = device._mqtt_generation
+    realtime_heartbeat = device.realtime_properties.get(MOWER_RAW_STATUS_PROPERTY_KEY)
+    requests = build_device_property_request(
+        [DreameMowerProperty.STATE], device.property_mapping, device.data,
+        ready=device._ready, require_fresh_state=True,
+    )
+    protocol = device._protocol.cloud
+
+    async def read(cloud: DreameCloudSession) -> DreameLawnMowerStatusBlob | None:
+        async with protocol.async_rpc_operation(deadline=deadline) as request_id:
+            requested_at = time.time()
+            results = await cloud.async_read_device_properties(
+                client.descriptor.did, protocol._host, request_id, requests,
+                deadline=deadline,
+            )
+        return docked_idle_heartbeat_from_poll(
+            results, model=client.descriptor.model, requested_at=requested_at,
+        )
+
+    try:
+        async with asyncio.timeout(_DOCKED_TASK_POLL_TIMEOUT_SECONDS):
+            heartbeat = await client._async_cloud_read(read)
+    except (DreameLawnMowerError, TimeoutError):
+        heartbeat = None
+
+    def merge(current: DreameMowerDevice) -> DreameLawnMowerSnapshot:
+        updated = client._snapshot_from_device(current)
+        if (
+            heartbeat is not None
+            and current is device
+            and generation == current._mqtt_generation
+            and realtime_heartbeat is current.realtime_properties.get(
+                MOWER_RAW_STATUS_PROPERTY_KEY
+            )
+            and needs_docked_task_evidence(updated)
+            and not current.status.running
+        ):
+            client._polled_docked_heartbeat = (
+                current, generation, realtime_heartbeat, heartbeat,
+            )
+            return client._snapshot_from_device(current)
+        return updated
+
+    # Even an inconclusive poll can overlap a new realtime update.
+    try:
+        return await async_read_device_state(
+            client, merge, refresh=False,
+            deadline=time.monotonic() + _DOCKED_TASK_SNAPSHOT_TIMEOUT_SECONDS,
+        )
+    except DreameLawnMowerConnectionError:
+        return snapshot

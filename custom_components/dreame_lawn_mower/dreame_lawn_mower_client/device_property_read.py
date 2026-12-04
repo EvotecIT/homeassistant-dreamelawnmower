@@ -3,11 +3,20 @@
 import copy
 import time
 from collections.abc import Generator, Mapping, Sequence
+from dataclasses import replace
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypedDict
 
-from .app_protocol import MOWER_RAW_STATUS_PROPERTY_KEY, decode_mower_status_blob
+from .app_protocol import (
+    MOWER_RAW_STATUS_PROPERTY_KEY,
+    MOWER_STATE_PROPERTY_KEY,
+    decode_mower_status_blob,
+    mower_state_key,
+)
 from .device_types import DreameMowerProperty
 from .exceptions import DeviceUpdateFailedException
+from .models import DreameLawnMowerStatusBlob
+from .runtime_state import DOCKED_TASK_POLL_STATES, is_idle_standby_frame
 
 if TYPE_CHECKING:
     from .device import DreameMowerDevice
@@ -116,6 +125,42 @@ def _successful_row(rows: Sequence[Mapping[str, Any]]) -> bool:
     return (
         len(rows) == 1 and rows[0].get("code") == 0 and rows[0].get("value") is not None
     )
+
+
+def docked_idle_heartbeat_from_poll(
+    results: object, *, model: str | None, requested_at: float,
+) -> DreameLawnMowerStatusBlob | None:
+    """Require matching station state and an unambiguous idle heartbeat."""
+    if not isinstance(results, list | tuple):
+        return None
+
+    def rows_for(key: str) -> list[Mapping[str, Any]]:
+        return [
+            row for row in results
+            if isinstance(row, dict) and f"{row.get('siid')}.{row.get('piid')}" == key
+        ]
+
+    state_rows = rows_for(MOWER_STATE_PROPERTY_KEY)
+    if (
+        not _successful_row(state_rows)
+        or mower_state_key(state_rows[0]["value"], model=model)
+        not in DOCKED_TASK_POLL_STATES
+    ):
+        return None
+    heartbeat_rows = rows_for(MOWER_RAW_STATUS_PROPERTY_KEY)
+    if not _successful_row(heartbeat_rows):
+        return None
+    heartbeat = decode_mower_status_blob(
+        heartbeat_rows[0]["value"],
+        source="docked_property_read",
+        property_key=MOWER_RAW_STATUS_PROPERTY_KEY,
+    )
+    if heartbeat is None or not is_idle_standby_frame(heartbeat):
+        return None
+    # A realtime event received during the RPC may be newer than its sample.
+    return replace(heartbeat, received_at=datetime.fromtimestamp(
+        requested_at, UTC,
+    ).isoformat())
 
 
 def require_fresh_task_properties(
