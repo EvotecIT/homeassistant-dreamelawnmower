@@ -36,6 +36,22 @@ _ACTIVE_TASK_CONTROL_STATES = {
     "returning_to_dock": "returning",
 }
 
+DOCKED_TASK_POLL_MODEL = "mova.mower.g2529b"
+DOCKED_TASK_POLL_STATES = frozenset({"charging", "charging_completed"})
+
+
+def needs_docked_task_evidence(snapshot: DreameLawnMowerSnapshot) -> bool:
+    """Whether a charging mower has no usable task evidence."""
+    return (
+        snapshot.available
+        and snapshot.activity == "docked"
+        and snapshot.state in DOCKED_TASK_POLL_STATES
+        and not snapshot.paused
+        and not snapshot.raw_returning
+        and snapshot.task_status in (None, "unknown")
+        and snapshot.mowing_session_active is None
+    )
+
 
 def snapshot_with_heartbeat_task_state(
     snapshot: DreameLawnMowerSnapshot,
@@ -183,7 +199,7 @@ def _is_a3_idle_heartbeat(status_blob: DreameLawnMowerStatusBlob) -> bool:
     """Return whether this is the supervised 22-byte A3 standby frame."""
     return bool(
         status_blob.length == 22
-        and _is_idle_standby_frame(status_blob)
+        and is_idle_standby_frame(status_blob)
     )
 
 
@@ -195,11 +211,11 @@ def _is_slow_20_byte_idle_heartbeat(
     return bool(
         snapshot.descriptor.model in _SLOW_STANDBY_FRAME_MODELS
         and status_blob.length == 20
-        and _is_idle_standby_frame(status_blob)
+        and is_idle_standby_frame(status_blob)
     )
 
 
-def _is_idle_standby_frame(status_blob: DreameLawnMowerStatusBlob) -> bool:
+def is_idle_standby_frame(status_blob: DreameLawnMowerStatusBlob) -> bool:
     """Return whether a valid frame reports an idle mower in the station."""
     return bool(
         status_blob.frame_valid

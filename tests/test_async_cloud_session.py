@@ -1805,6 +1805,130 @@ def test_authoritative_native_read_rejects_incomplete_evidence(monkeypatch, fail
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(
+    "case", ["missing_mqtt", "expired_mqtt", "missing_reply", "paused_reply",
+             "moving_reply", "newer_pause", "newer_pause_missing_reply", "reconnect"],
+)
+def test_docked_lidax_refresh_uses_only_confirmed_idle_task_evidence(monkeypatch, case):
+    import time
+    from unittest.mock import AsyncMock
+
+    from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
+        device_types,
+    )
+    from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device import (
+        DreameMowerDevice,
+    )
+
+    strings = cloud_strings("mova")
+    prop = device_types.DreameMowerProperty
+    state = prop.STATE
+    heartbeat = [0xCE] + [0] * 19 + [0xCE]
+    heartbeat[11:15] = [218, 1, 0xFF, 0x80]
+    paused = heartbeat.copy()
+    paused[12:15] = [5, 36, 0]
+    requests = []
+    monkeypatch.setattr(DreameMowerDevice, "cloud_connected", property(lambda _: True))
+    monkeypatch.setattr(DreameMowerDevice, "device_connected", property(lambda _: True))
+
+    async def handler(request):
+        if request.path == strings[17]:
+            return web.json_response(login_response(strings))
+        payload = await request.json()
+        assert payload["data"]["method"] == "get_properties"
+        requests.append(payload["data"]["params"])
+        if case.startswith("newer_pause"):
+            await asyncio.to_thread(device._message_callback, {
+                "method": "properties_changed",
+                "params": [{"siid": 1, "piid": 1, "value": paused}],
+            })
+        if case == "reconnect":
+            await asyncio.to_thread(device._apply_connected_callback)
+        state_row = {"did": str(state.value), "code": 0,
+                     "value": 1 if case == "moving_reply" else 6}
+        if case != "missing_mqtt":
+            state_row.update(siid=2, piid=1)
+        rows = [state_row]
+        if case not in {"missing_reply", "newer_pause_missing_reply"}:
+            rows.append({
+                "did": "100001", "code": 0, "siid": 1, "piid": 1,
+                "value": paused if case == "paused_reply" else heartbeat,
+            })
+        return web.json_response({"code": 0, "data": {"result": rows}})
+
+    async def scenario():
+        nonlocal device
+        async with server(monkeypatch, handler), ClientSession() as session:
+            client = DreameLawnMowerClient(
+                **{**OPTIONS, "account_type": "mova"},
+                descriptor=DreameLawnMowerDescriptor(
+                    did="42", name="Garden", model="mova.mower.g2529b",
+                    display_model="LiDAX Ultra 800", account_type="mova", country="eu",
+                ), session=session,
+            )
+            device = client._ensure_device()
+            device._ready = True
+            device.available = True
+            device.data = {
+                state.value: 6,
+                prop.BATTERY_LEVEL.value: 90,
+                prop.ERROR.value: 48,
+            }
+            device._last_settings_request = 10**20
+            monkeypatch.setattr(device, "schedule_update", lambda *_args: None)
+            client.async_get_cloud_properties = AsyncMock(return_value=[])
+            client._async_get_cached_cloud_device_info = AsyncMock(return_value=None)
+            if case == "expired_mqtt":
+                device.realtime_properties["1.1"] = {
+                    "value": heartbeat, "last_seen": time.time() - 600,
+                }
+            try:
+                before = await client.async_get_cached_snapshot()
+                assert before.activity == "docked"
+                assert before.mowing_session_active is None
+                snapshot = await client.async_refresh()
+                assert snapshot.available
+                if case in {"missing_mqtt", "expired_mqtt"}:
+                    assert snapshot.task_status == "idle"
+                    assert (
+                        snapshot.task_status_source == "heartbeat_docked_property_read"
+                    )
+                    assert snapshot.mowing_session_active is False
+                    assert snapshot.task_resumable is False
+                    assert (await client.async_get_cached_snapshot()) == snapshot
+                    assert snapshot.realtime_property_count == (
+                        before.realtime_property_count
+                    )
+                    assert (await client.async_refresh()).task_resumable is False
+                    await asyncio.to_thread(device._message_callback, {
+                        "method": "properties_changed",
+                        "params": [{"siid": 1, "piid": 1, "value": [0xCE, 0xCE]}],
+                    })
+                    updated = await client.async_get_cached_snapshot()
+                    assert updated.task_status == "unknown"
+                    assert updated.mowing_session_active is None
+                    assert updated.task_resumable is None
+                elif case.startswith("newer_pause"):
+                    assert snapshot.task_status == "paused"
+                    assert snapshot.task_status_source == "heartbeat_realtime"
+                    assert snapshot.mowing_session_active is True
+                    assert snapshot.task_resumable is True
+                else:
+                    assert snapshot.task_status == "unknown"
+                    assert snapshot.task_status_source is None
+                    assert snapshot.mowing_session_active is None
+                    assert snapshot.task_resumable is None
+                assert len(requests) == 1
+                assert {(row["siid"], row["piid"]) for row in requests[0]} == {
+                    (1, 1), (2, 1),
+                }
+            finally:
+                await client.async_close()
+
+    device = None
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("blocked", ["gate", "busy", "expired"])
 def test_authoritative_read_fails_closed_before_network_when_blocked(blocked):
     async def scenario():

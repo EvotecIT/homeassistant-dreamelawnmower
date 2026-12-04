@@ -719,7 +719,11 @@ class DreameLawnMowerClient(
             token=getattr(device, "token", None) or self._descriptor.token,
             raw=self._descriptor.raw,
         )
-        from .client_state_reads import async_read_device_state
+        from .client_state_reads import (
+            async_poll_docked_task_state,
+            async_read_device_state,
+        )
+        from .runtime_state import DOCKED_TASK_POLL_MODEL, needs_docked_task_evidence
 
         def snapshot_current(current: Any) -> DreameLawnMowerSnapshot:
             if current is not device:
@@ -746,6 +750,12 @@ class DreameLawnMowerClient(
                     None,
                 ),
             )
+
+        if (
+            self._descriptor.model == DOCKED_TASK_POLL_MODEL
+            and needs_docked_task_evidence(snapshot)
+        ):
+            snapshot = await async_poll_docked_task_state(self, device, snapshot)
 
         try:
             cloud_device_info = await self._async_get_cached_cloud_device_info()
