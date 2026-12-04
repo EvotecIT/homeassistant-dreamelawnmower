@@ -1810,12 +1810,13 @@ def test_authoritative_native_read_rejects_incomplete_evidence(monkeypatch, fail
     ["outside", "paused_without_saved_map", "newer_equivalent_outside",
      "fresh_realtime_heartbeat", "stale_realtime_heartbeat", "queued_before_read",
      "older_docked_heartbeat", "older_resumable_heartbeat",
-     "newer_docked_heartbeat",
+     "newer_docked_heartbeat", "clock_rollback_dock",
      "raw_idle_normalizes_to_paused", "idle_blocks_video", "docked",
      "returning", "missing_state",
      "duplicate_state", "wrong_heartbeat", "wrong_heartbeat_with_realtime",
      "other_model", "newer_state",
-     "repeated_returning", "reconnect_before_snapshot", "fresh_legacy_task"],
+     "repeated_returning", "clock_rollback_return",
+     "reconnect_before_snapshot", "fresh_legacy_task"],
 )
 def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
     monkeypatch, case,
@@ -1860,6 +1861,16 @@ def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
     monkeypatch.setattr(DreameMowerDevice, "cloud_connected", property(lambda _: True))
     monkeypatch.setattr(DreameMowerDevice, "device_connected", property(lambda _: True))
 
+    async def publish_during_request(siid, piid, value):
+        with monkeypatch.context() as mqtt_clock:
+            if case.startswith("clock_rollback_"):
+                earlier = time.time() - 60
+                mqtt_clock.setattr(time, "time", lambda: earlier)
+            await asyncio.to_thread(device._message_callback, {
+                "method": "properties_changed",
+                "params": [{"siid": siid, "piid": piid, "value": value}],
+            })
+
     async def handler(request):
         if request.path == strings[17]:
             return web.json_response(login_response(strings))
@@ -1868,16 +1879,10 @@ def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
         requested = payload["data"]["params"]
         assert {"did": str(state.value), "siid": 2, "piid": 1} in requested
         assert {"did": "100001", "siid": 1, "piid": 1} in requested
-        if case in {"newer_state", "repeated_returning"}:
-            await asyncio.to_thread(device._message_callback, {
-                "method": "properties_changed",
-                "params": [{"siid": 2, "piid": 1, "value": mower_state.RETURNING}],
-            })
-        if case == "newer_docked_heartbeat":
-            await asyncio.to_thread(device._message_callback, {
-                "method": "properties_changed",
-                "params": [{"siid": 1, "piid": 1, "value": docked_heartbeat}],
-            })
+        if case in {"newer_state", "repeated_returning", "clock_rollback_return"}:
+            await publish_during_request(2, 1, mower_state.RETURNING)
+        if case in {"newer_docked_heartbeat", "clock_rollback_dock"}:
+            await publish_during_request(1, 1, docked_heartbeat)
         if case in {
             "newer_equivalent_outside", "fresh_realtime_heartbeat",
             "wrong_heartbeat_with_realtime",
@@ -1934,7 +1939,8 @@ def test_lidax_1200_video_read_requires_fresh_out_of_station_evidence(
             device.available = True
             device.data = {
                 state.value: (
-                    mower_state.RETURNING if case == "repeated_returning"
+                    mower_state.RETURNING
+                    if case in {"repeated_returning", "clock_rollback_return"}
                     else mower_state.PAUSED
                 )
             }

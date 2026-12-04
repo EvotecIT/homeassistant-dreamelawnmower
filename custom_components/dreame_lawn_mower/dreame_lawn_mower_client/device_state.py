@@ -584,7 +584,10 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
             "last_seen": received_at,
             "changed_at": changed_at,
         }
-        if key == MOWER_RAW_STATUS_PROPERTY_KEY and mqtt_received_monotonic is not None:
+        if (
+            key in (MOWER_STATE_PROPERTY_KEY, MOWER_RAW_STATUS_PROPERTY_KEY)
+            and mqtt_received_monotonic is not None
+        ):
             entry["mqtt_received_monotonic"] = mqtt_received_monotonic
         if key == MOWER_STATE_PROPERTY_KEY:
             active_states = {"mowing", "paused", "error"}

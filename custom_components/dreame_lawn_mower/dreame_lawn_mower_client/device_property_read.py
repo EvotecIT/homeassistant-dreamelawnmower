@@ -56,9 +56,18 @@ class LidaxVideoStateRead:
     def conflicts_with_realtime(self, device: "DreameMowerDevice") -> bool:
         for key in (MOWER_STATE_PROPERTY_KEY, MOWER_RAW_STATUS_PROPERTY_KEY):
             entry = device.realtime_properties.get(key, {})
-            last_seen = entry.get("last_seen")
-            if not isinstance(last_seen, int | float) or last_seen <= self.requested_at:
-                continue
+            mqtt_received = entry.get("mqtt_received_monotonic")
+            if isinstance(mqtt_received, int | float):
+                if mqtt_received < self.requested_monotonic:
+                    continue
+            else:
+                # Property-read cache entries are timestamped on the wall clock.
+                last_seen = entry.get("last_seen")
+                if (
+                    not isinstance(last_seen, int | float)
+                    or last_seen <= self.requested_at
+                ):
+                    continue
             if entry.get("code") not in (None, 0):
                 return True
             value = entry.get("value")
