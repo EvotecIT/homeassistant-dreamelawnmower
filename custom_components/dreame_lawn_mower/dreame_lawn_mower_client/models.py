@@ -555,6 +555,9 @@ class DreameLawnMowerSnapshot:
     capabilities: tuple[str, ...] = field(default_factory=tuple)
     raw_attributes: Mapping[str, Any] = field(default_factory=dict, repr=False)
     raw_info: Mapping[str, Any] = field(default_factory=dict, repr=False)
+    _confirmed_outside_station_at: float | None = field(
+        default=None, repr=False, compare=False,
+    )
 
     @property
     def mower_state(self) -> str:

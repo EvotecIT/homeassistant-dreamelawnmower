@@ -171,6 +171,9 @@ class _DreameLawnMowerClientCoreMixin(_DreameLawnMowerClientTransport):
         ) -> DreameLawnMowerMapView: ...
 
     _latest_snapshot: DreameLawnMowerSnapshot | None
+    _lidax_video_observation: (
+        tuple[DreameMowerDevice, LidaxVideoStateRead] | None
+    ) = None
     _runtime_geometry_lock: RLock
     _latest_cloud_device_info: Mapping[str, Any] | None
     _cloud_device_info_refreshed_at: float
@@ -245,11 +248,14 @@ class _DreameLawnMowerClientCoreMixin(_DreameLawnMowerClientTransport):
                         )
 
                 def snapshot_of(current: DreameMowerDevice) -> DreameLawnMowerSnapshot:
+                    fresh_task_state = True
+                    if video_read is not None:
+                        fresh_task_state = video_read.use_task_evidence(current)
+                        self._lidax_video_observation = (
+                            None if fresh_task_state else (current, video_read)
+                        )
                     return self._snapshot_from_device(
-                        current,
-                        fresh_task_state=(
-                            video_read is None or video_read.prepare_snapshot(current)
-                        ),
+                        current, fresh_task_state=fresh_task_state,
                     )
 
                 def build_snapshot() -> DreameLawnMowerSnapshot:
@@ -321,6 +327,15 @@ class _DreameLawnMowerClientCoreMixin(_DreameLawnMowerClientTransport):
                 device,
                 previous_snapshot=getattr(self, "_latest_snapshot", None),
             )
+            video_observation = self._lidax_video_observation
+            if not fresh_task_state and video_observation is not None:
+                source_device, video_read = video_observation
+                if source_device is device and video_read.matches_live_state(device):
+                    snapshot = replace(
+                        snapshot, _confirmed_outside_station_at=video_read.requested_at,
+                    )
+                else:
+                    self._lidax_video_observation = None
             observed_at = time.time()
             runtime_signature = _raw_runtime_state_signature(snapshot)
             if getattr(self, "_raw_runtime_state_signature", None) != runtime_signature:
