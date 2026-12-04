@@ -14,7 +14,7 @@ from .app_protocol import (
     mower_state_key,
 )
 from .device_types import DreameMowerProperty, DreameMowerState
-from .exceptions import DeviceUpdateFailedException, DreameLawnMowerConnectionError
+from .exceptions import DeviceUpdateFailedException, VideoStateEvidenceError
 from .models import DreameLawnMowerStatusBlob
 from .runtime_state import DOCKED_TASK_POLL_STATES, is_idle_standby_frame
 
@@ -37,33 +37,35 @@ class LidaxVideoStateRead:
     """Keep the evidence for one LiDAX Ultra 1200 video refresh."""
 
     requested_at: float = 0.0
+    requested_monotonic: float = 0.0
     generation: int = -1
     state: int | None = None
-    heartbeat: object = None
     task_evidence: dict[str, Any] | None = None
 
     def begin(self, device: "DreameMowerDevice") -> None:
         self.requested_at = time.time()
+        self.requested_monotonic = time.monotonic()
         self.generation = device._mqtt_generation
 
     def require_same_connection(self, device: "DreameMowerDevice") -> None:
         if self.generation != device._mqtt_generation:
-            raise DreameLawnMowerConnectionError(
+            raise VideoStateEvidenceError(
                 "Mower connection changed during video state refresh."
             )
 
     def conflicts_with_realtime(self, device: "DreameMowerDevice") -> bool:
-        for key, value in (
-            (MOWER_STATE_PROPERTY_KEY, self.state),
-            (MOWER_RAW_STATUS_PROPERTY_KEY, self.heartbeat),
-        ):
+        for key in (MOWER_STATE_PROPERTY_KEY, MOWER_RAW_STATUS_PROPERTY_KEY):
             entry = device.realtime_properties.get(key, {})
             last_seen = entry.get("last_seen")
-            if (
-                isinstance(last_seen, int | float)
-                and last_seen > self.requested_at
-                and entry.get("value") != value
-            ):
+            if not isinstance(last_seen, int | float) or last_seen <= self.requested_at:
+                continue
+            if entry.get("code") not in (None, 0):
+                return True
+            value = entry.get("value")
+            if key == MOWER_STATE_PROPERTY_KEY:
+                if value != self.state:
+                    return True
+            elif not _is_lidax_outside_heartbeat(value):
                 return True
         return False
 
@@ -86,7 +88,7 @@ class LidaxVideoStateRead:
             and device._fresh_task_state is self.task_evidence
         ):
             return True
-        raise DreameLawnMowerConnectionError(
+        raise VideoStateEvidenceError(
             "Fresh mower evidence changed during video state refresh."
         )
 
@@ -149,10 +151,9 @@ def apply_device_property_response_plan(
         try:
             received_at = _record_fresh_property_evidence(device, results)
         except DeviceUpdateFailedException:
-            if video_read is None or not _record_lidax_video_state(
-                device, results, video_read,
-            ):
+            if video_read is None:
                 raise
+            _record_lidax_video_state(device, results, video_read)
             return (yield from device._handle_properties_plan(results))
         if video_read is not None:
             video_read.task_evidence = device._fresh_task_state
@@ -215,47 +216,67 @@ def _property_rows(
     ]
 
 
+def _is_lidax_outside_heartbeat(value: object) -> bool:
+    """Recognize the two reported outside-station shapes without inferring a task."""
+    heartbeat = decode_mower_status_blob(
+        value, property_key=MOWER_RAW_STATUS_PROPERTY_KEY,
+    )
+    return (
+        heartbeat is not None
+        and heartbeat.frame_valid
+        and heartbeat.length == 21
+        and heartbeat.heartbeat_charging is False
+        and heartbeat.raw[12:15] in {(1, 0xFF, 0x84), (3, 0xFF, 0x04)}
+    )
+
+
 def _record_lidax_video_state(
     device: "DreameMowerDevice", results: object, read: LidaxVideoStateRead,
-) -> bool:
-    """Accept the observed LiDAX Ultra 1200 frame for camera startup only."""
-    if not isinstance(results, list | tuple):
-        return False
+) -> None:
+    """Require a current state reply plus physical evidence for video only."""
     if (
         device._task_state_changed_at is not None
         and device._task_state_changed_at > read.requested_at
     ):
-        return False
+        raise VideoStateEvidenceError("Mower state changed during the property read.")
+    if not isinstance(results, list | tuple):
+        raise VideoStateEvidenceError("Mower properties were not returned.")
 
     state_rows = _property_rows(results, 2, 1, did=DreameMowerProperty.STATE.value)
-    heartbeat_rows = _property_rows(results, 1, 1)
-    if not _successful_row(state_rows) or not _successful_row(heartbeat_rows):
-        return False
+    if not _successful_row(state_rows):
+        raise VideoStateEvidenceError("Fresh mower state was missing or ambiguous.")
     state = state_rows[0]["value"]
     # Legacy raw IDLE can normalize to PAUSED. The camera gate also checks
     # the normalized snapshot, including its docked and mapping flags.
     if not isinstance(state, int) or state not in {
         DreameMowerState.IDLE, DreameMowerState.PAUSED,
     }:
-        return False
+        raise VideoStateEvidenceError("Fresh mower state was neither idle nor paused.")
 
-    raw_heartbeat = heartbeat_rows[0]["value"]
-    heartbeat = decode_mower_status_blob(
-        raw_heartbeat, property_key=MOWER_RAW_STATUS_PROPERTY_KEY,
-    )
-    # The observed frame confirms that the mower is out of the station. Task
-    # resumability is unknown and this reply is never stored as task evidence.
-    if (
-        heartbeat is not None
-        and heartbeat.frame_valid
-        and heartbeat.length == 21
-        and heartbeat.heartbeat_charging is False
-        and heartbeat.raw[12:15] == (1, 0xFF, 0x84)
-    ):
-        read.state = state
-        read.heartbeat = raw_heartbeat
-        return not read.conflicts_with_realtime(device)
-    return False
+    heartbeat_rows = _property_rows(results, 1, 1)
+    if len(heartbeat_rows) > 1:
+        raise VideoStateEvidenceError("Fresh mower heartbeat was ambiguous.")
+    if _successful_row(heartbeat_rows):
+        heartbeat = heartbeat_rows[0]["value"]
+    else:
+        # A realtime frame can arrive while the property request is in
+        # flight. An older frame cannot establish current dock position.
+        realtime = device.realtime_properties.get(MOWER_RAW_STATUS_PROPERTY_KEY, {})
+        mqtt_received = realtime.get("mqtt_received_monotonic")
+        if (
+            not isinstance(mqtt_received, int | float)
+            or mqtt_received < read.requested_monotonic
+            or realtime.get("code") not in (None, 0)
+        ):
+            raise VideoStateEvidenceError("No current mower heartbeat was returned.")
+        heartbeat = realtime.get("value")
+    if not _is_lidax_outside_heartbeat(heartbeat):
+        raise VideoStateEvidenceError(
+            "Heartbeat did not confirm the mower was outside."
+        )
+    read.state = state
+    if read.conflicts_with_realtime(device):
+        raise VideoStateEvidenceError("Newer mower telemetry conflicted with the read.")
 
 
 def docked_idle_heartbeat_from_poll(

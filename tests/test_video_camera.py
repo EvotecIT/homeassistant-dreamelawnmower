@@ -46,6 +46,9 @@ from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
     xp2p_host_runtime as xp2p_host_runtime_module,
 )
+from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.exceptions import (
+    VideoStateEvidenceError,
+)
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.models import (
     DreameLawnMowerCameraStreamRuntimeInputs,
 )
@@ -4416,6 +4419,37 @@ def test_video_camera_safety_refresh_blocks_start_after_mower_docks(
     assert refreshes == 1
     assert len(errors) == 1
     assert "blocked while the mower is docked" in errors[0]
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (
+            VideoStateEvidenceError("No current mower heartbeat was returned."),
+            " No current mower heartbeat was returned.",
+        ),
+        (RuntimeError("unclassified transport detail"), ""),
+    ],
+    ids=["evidence_rejection", "unclassified_error"],
+)
+def test_video_camera_records_only_known_state_refresh_details(error, reason) -> None:
+    async def scenario() -> None:
+        entity = _uninitialized_entity()
+        entity.coordinator.diagnostic_events = DreameLawnMowerDiagnosticEventStore()
+        entity.async_write_ha_state = lambda: None
+
+        async def refresh() -> object:
+            raise error
+
+        entity.coordinator.async_refresh_video_safety_state = refresh
+        assert await entity._async_start_stream() is None
+        [event] = entity.coordinator.diagnostic_events.as_list()
+        assert event["code"] == "video_state_refresh_failed"
+        assert event["message"] == (
+            "Could not refresh mower state before starting video." + reason
+        )
+
+    asyncio.run(scenario())
 
 
 def test_video_camera_stop_does_not_call_cloud_cleanup_for_lan_session() -> None:
