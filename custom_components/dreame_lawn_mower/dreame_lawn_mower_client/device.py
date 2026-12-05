@@ -222,6 +222,7 @@ class DreameMowerDevice(
         self._mqtt_generation = 0
         self._native_message_receiver: Callable[[dict[str, Any]], None] | None = None
         self._native_connected_receiver: Callable[[], None] | None = None
+        self._native_drive_telemetry_pending: Callable[[], bool] | None = None
         # Used for requesting consumable properties after reset action otherwise they will only requested when cleaning completed
         self._consumable_change: bool = False
         self._remote_control: bool = False

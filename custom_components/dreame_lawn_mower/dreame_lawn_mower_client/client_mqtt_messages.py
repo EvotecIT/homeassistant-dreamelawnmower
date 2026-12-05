@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any
 from .client_device_actions import async_run_device_plan
 from .client_state_reads import async_read_device_state
 from .device_action_plan import DevicePlanEffect
+from .device_property_read import REMOTE_CONTROL_PROPERTIES, TASK_DECISION_PROPERTIES
+from .device_types import DreameMowerProperty
 from .exceptions import DreameLawnMowerConnectionError
 
 if TYPE_CHECKING:
@@ -34,6 +36,36 @@ class NativeMqttMessages:
         self._messages: deque[tuple[int, dict[str, Any] | None, float | None]] = deque()
         self._generation = device._mqtt_generation
         self._task: asyncio.Task[None] | None = None
+        self._applying_drive_telemetry = False
+        drive_properties = TASK_DECISION_PROPERTIES | REMOTE_CONTROL_PROPERTIES | {
+            DreameMowerProperty.RELOCATION_STATUS,
+        }
+        self._drive_property_keys = ((1, 1),) + tuple(
+            (mapping["siid"], mapping["piid"])
+            for prop, mapping in device.property_mapping.items()
+            if prop in drive_properties
+        )
+
+    def drive_telemetry_pending(self) -> bool:
+        """Check safety updates on the event loop without waiting for callbacks."""
+        return self._applying_drive_telemetry or any(
+            self._is_drive_telemetry(message)
+            for _, message, _ in self._messages
+        )
+
+    def _is_drive_telemetry(self, message: dict[str, Any] | None) -> bool:
+        if message is None:
+            return True  # A reconnect invalidates the previous connection's evidence.
+        params = message.get("params")
+        return (
+            message.get("method") == "properties_changed"
+            and isinstance(params, list)
+            and any(
+                isinstance(param, dict)
+                and (param.get("siid"), param.get("piid")) in self._drive_property_keys
+                for param in params
+            )
+        )
 
     def _active(self) -> bool:
         return (
@@ -107,6 +139,7 @@ class NativeMqttMessages:
                 try:
                     if message is not None and generation != self._generation:
                         continue
+                    self._applying_drive_telemetry = self._is_drive_telemetry(message)
                     if message is None or self._device._mqtt_generation != generation:
 
                         def connected(
@@ -150,6 +183,8 @@ class NativeMqttMessages:
                     _LOGGER.warning(
                         "MQTT message application failed (%s)", type(error).__name__
                     )
+                finally:
+                    self._applying_drive_telemetry = False
         finally:
             # Shutdown or owner replacement invalidates the queued messages too.
             self._messages.clear()

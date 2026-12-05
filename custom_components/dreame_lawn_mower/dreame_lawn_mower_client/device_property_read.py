@@ -8,14 +8,26 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypedDict
 
 from .app_protocol import (
+    MOWER_BATTERY_PROPERTY_KEY,
+    MOWER_ERROR_PROPERTY_KEY,
     MOWER_RAW_STATUS_PROPERTY_KEY,
     MOWER_STATE_PROPERTY_KEY,
     decode_mower_status_blob,
     mower_state_key,
 )
-from .device_types import DreameMowerProperty, DreameMowerState
+from .device_code_semantics import mower_device_code_name
+from .device_types import (
+    DreameMowerChargingStatus,
+    DreameMowerProperty,
+    DreameMowerState,
+    DreameMowerStateOld,
+)
 from .exceptions import DeviceUpdateFailedException, VideoStateEvidenceError
-from .models import DreameLawnMowerStatusBlob
+from .models import (
+    LIDAX_ULTRA_1200_MODEL,
+    MIN_REMOTE_CONTROL_BATTERY_LEVEL,
+    DreameLawnMowerStatusBlob,
+)
 from .runtime_state import DOCKED_TASK_POLL_STATES, is_idle_standby_frame
 
 if TYPE_CHECKING:
@@ -30,22 +42,47 @@ TASK_DECISION_PROPERTIES = frozenset(
         DreameMowerProperty.CLEANING_PAUSED,
     }
 )
+REMOTE_CONTROL_PROPERTIES = frozenset({
+    DreameMowerProperty.ERROR,
+    DreameMowerProperty.BATTERY_LEVEL,
+    DreameMowerProperty.CHARGING_STATUS,
+})
+_CHARGING_STATUS_KEY = "3.2"
 
 
 @dataclass(slots=True)
-class LidaxVideoStateRead:
-    """Keep the evidence for one LiDAX Ultra 1200 video refresh."""
+class _LidaxPropertyRead:
+    """Track when the request started relative to incoming mower telemetry."""
 
     requested_at: float = 0.0
     requested_monotonic: float = 0.0
     generation: int = -1
-    state: int | None = None
-    task_evidence: dict[str, Any] | None = None
 
     def begin(self, device: "DreameMowerDevice") -> None:
         self.requested_at = time.time()
         self.requested_monotonic = time.monotonic()
         self.generation = device._mqtt_generation
+
+    def newer_property(
+        self, device: "DreameMowerDevice", key: str,
+    ) -> dict[str, Any] | None:
+        entry = device.realtime_properties.get(key, {})
+        mqtt_received = entry.get("mqtt_received_monotonic")
+        if isinstance(mqtt_received, int | float):
+            return entry if mqtt_received >= self.requested_monotonic else None
+        # Property-read cache entries are timestamped on the wall clock.
+        last_seen = entry.get("last_seen")
+        if isinstance(last_seen, int | float) and last_seen > self.requested_at:
+            return entry
+        return None
+
+
+@dataclass(slots=True)
+class LidaxVideoStateRead(_LidaxPropertyRead):
+    """Keep the evidence for one LiDAX Ultra 1200 video refresh."""
+
+    state: int | None = None
+    task_evidence: dict[str, Any] | None = None
 
     def require_same_connection(self, device: "DreameMowerDevice") -> None:
         if self.generation != device._mqtt_generation:
@@ -55,19 +92,9 @@ class LidaxVideoStateRead:
 
     def conflicts_with_realtime(self, device: "DreameMowerDevice") -> bool:
         for key in (MOWER_STATE_PROPERTY_KEY, MOWER_RAW_STATUS_PROPERTY_KEY):
-            entry = device.realtime_properties.get(key, {})
-            mqtt_received = entry.get("mqtt_received_monotonic")
-            if isinstance(mqtt_received, int | float):
-                if mqtt_received < self.requested_monotonic:
-                    continue
-            else:
-                # Property-read cache entries are timestamped on the wall clock.
-                last_seen = entry.get("last_seen")
-                if (
-                    not isinstance(last_seen, int | float)
-                    or last_seen <= self.requested_at
-                ):
-                    continue
+            entry = self.newer_property(device, key)
+            if entry is None:
+                continue
             if entry.get("code") not in (None, 0):
                 return True
             value = entry.get("value")
@@ -102,6 +129,142 @@ class LidaxVideoStateRead:
         )
 
 
+@dataclass(slots=True)
+class LidaxRemoteControlRead(_LidaxPropertyRead):
+    """Verify physical safety when the Ultra 1200 omits task flags."""
+
+    state: int | None = None
+    task_state_changed_at: float | None = None
+    has_task_evidence: bool = False
+
+    def record(self, device: "DreameMowerDevice", results: object) -> None:
+        if (
+            not isinstance(results, list | tuple)
+            or self.generation != device._mqtt_generation
+            or (device._task_state_changed_at or 0) > self.requested_at
+        ):
+            raise DeviceUpdateFailedException(
+                "Mower state changed during manual-drive refresh."
+            )
+
+        def property_rows(prop: DreameMowerProperty) -> list[dict[str, Any]]:
+            mapping = device.property_mapping[prop]
+            return _property_rows(
+                results, mapping["siid"], mapping["piid"], did=prop.value,
+            )
+
+        states = property_rows(DreameMowerProperty.STATE)
+        errors = property_rows(DreameMowerProperty.ERROR)
+        battery = property_rows(DreameMowerProperty.BATTERY_LEVEL)
+        charging = property_rows(DreameMowerProperty.CHARGING_STATUS)
+        heartbeat = _property_rows(results, 1, 1)
+        if (
+            not _successful_row(states)
+            or not _successful_row(errors)
+            or not _lidax_clear_error(errors[0]["value"])
+            or len(heartbeat) > 1
+            or len(battery) > 1
+            or len(charging) > 1
+            or (
+                battery and battery[0].get("code") == 0
+                and not _safe_drive_battery(battery[0].get("value"))
+            )
+            or (
+                charging and charging[0].get("code") == 0
+                and charging[0].get("value") != DreameMowerChargingStatus.NOT_CHARGING
+            )
+        ):
+            raise DeviceUpdateFailedException(
+                "Fresh state, fault or battery evidence did not permit manual drive."
+            )
+        state = states[0]["value"]
+        allowed_states = {
+            DreameMowerState.IDLE.value,
+            DreameMowerState.PAUSED.value,
+            DreameMowerState.REMOTE_CONTROL.value,
+        }
+        if not device.capability.new_state:
+            allowed_states.add(DreameMowerStateOld.REMOTE_CONTROL.value)
+        if not isinstance(state, int) or state not in allowed_states:
+            raise DeviceUpdateFailedException(
+                "Fresh mower state did not permit manual drive."
+            )
+        if _successful_row(heartbeat):
+            outside_value = heartbeat[0]["value"]
+        else:
+            entry = self.newer_property(device, MOWER_RAW_STATUS_PROPERTY_KEY) or {}
+            outside_value = (
+                entry.get("value")
+                if "mqtt_received_monotonic" in entry and entry.get("code") in (None, 0)
+                else None
+            )
+        if not _safe_drive_heartbeat(outside_value) or self._conflicts(device, state):
+            raise DeviceUpdateFailedException(
+                "Fresh mower telemetry did not confirm a safe outside-station state."
+            )
+        self.state = state
+
+    def _conflicts(self, device: "DreameMowerDevice", state: int) -> bool:
+        for key in (
+            MOWER_STATE_PROPERTY_KEY,
+            MOWER_RAW_STATUS_PROPERTY_KEY,
+            MOWER_ERROR_PROPERTY_KEY,
+            MOWER_BATTERY_PROPERTY_KEY,
+            _CHARGING_STATUS_KEY,
+        ):
+            entry = self.newer_property(device, key)
+            if entry is None:
+                continue
+            if entry.get("code") not in (None, 0):
+                return True
+            value = entry.get("value")
+            match key:
+                case "2.1":
+                    safe = value == state
+                case "1.1":
+                    safe = _safe_drive_heartbeat(value)
+                case "2.2":
+                    safe = _lidax_clear_error(value)
+                case "3.1":
+                    safe = _safe_drive_battery(value)
+                case _:
+                    safe = value == DreameMowerChargingStatus.NOT_CHARGING
+            if not safe:
+                return True
+        return False
+
+    def still_safe(self, device: "DreameMowerDevice") -> bool:
+        if self.generation != device._mqtt_generation:
+            return False
+        if self.state is None:
+            return self.has_task_evidence
+        battery = device.data.get(DreameMowerProperty.BATTERY_LEVEL.value)
+        charging = device.data.get(DreameMowerProperty.CHARGING_STATUS.value)
+        return (
+            (device._task_state_changed_at or 0) <= (self.task_state_changed_at or 0)
+            and device.data.get(DreameMowerProperty.STATE.value) == self.state
+            and _lidax_clear_error(device.data.get(DreameMowerProperty.ERROR.value))
+            and (battery is None or _safe_drive_battery(battery))
+            and charging in (
+                None,
+                DreameMowerChargingStatus.UNKNOWN,
+                DreameMowerChargingStatus.NOT_CHARGING,
+            )
+            and not self._conflicts(device, self.state)
+        )
+
+
+def _lidax_clear_error(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and (
+        value == -1 or mower_device_code_name(value, model=LIDAX_ULTRA_1200_MODEL)
+        == "no_device_code"
+    )
+
+
+def _safe_drive_battery(value: object) -> bool:
+    return isinstance(value, int) and MIN_REMOTE_CONTROL_BATTERY_LEVEL <= value <= 100
+
+
 def build_device_property_request(
     properties: Sequence[DreameMowerProperty],
     property_mapping: Mapping[DreameMowerProperty, Mapping[str, int]],
@@ -109,6 +272,7 @@ def build_device_property_request(
     *,
     ready: bool,
     require_fresh_state: bool,
+    remote_control_read: bool = False,
 ) -> list[dict[str, int | str]]:
     """Select readable properties and preserve mandatory fresh-task evidence."""
     requests: list[dict[str, int | str]] = []
@@ -121,6 +285,7 @@ def build_device_property_request(
                 not ready
                 or prop.value in known_properties
                 or (require_fresh_state and prop in TASK_DECISION_PROPERTIES)
+                or (remote_control_read and prop in REMOTE_CONTROL_PROPERTIES)
             )
         ):
             requests.append({"did": str(prop.value), **mapping})
@@ -151,6 +316,7 @@ def apply_device_property_response_plan(
     *,
     require_fresh_state: bool,
     video_read: LidaxVideoStateRead | None = None,
+    remote_read: LidaxRemoteControlRead | None = None,
 ) -> Generator["DevicePlanEffect", Any, bool]:
     """Apply the same validated response through the caller's transport driver.
 
@@ -160,12 +326,21 @@ def apply_device_property_response_plan(
         try:
             received_at = _record_fresh_property_evidence(device, results)
         except DeviceUpdateFailedException:
+            if remote_read is not None:
+                remote_read.record(device, results)
+                received_at = time.time()
+                remote_read.task_state_changed_at = received_at
+                return (yield from device._handle_properties_plan(
+                    results, received_at=received_at,
+                ))
             if video_read is None:
                 raise
             _record_lidax_video_state(device, results, video_read)
             return (yield from device._handle_properties_plan(results))
         if video_read is not None:
             video_read.task_evidence = device._fresh_task_state
+        if remote_read is not None:
+            remote_read.has_task_evidence = True
         return (yield from device._handle_properties_plan(
             results, received_at=received_at,
         ))
@@ -225,17 +400,30 @@ def _property_rows(
     ]
 
 
-def _is_lidax_outside_heartbeat(value: object) -> bool:
+def _lidax_outside_heartbeat(value: object) -> DreameLawnMowerStatusBlob | None:
     """Recognize the two reported outside-station shapes without inferring a task."""
     heartbeat = decode_mower_status_blob(
         value, property_key=MOWER_RAW_STATUS_PROPERTY_KEY,
     )
-    return (
+    if (
         heartbeat is not None
         and heartbeat.frame_valid
         and heartbeat.length == 21
         and heartbeat.heartbeat_charging is False
         and heartbeat.raw[12:15] in {(1, 0xFF, 0x84), (3, 0xFF, 0x04)}
+    ):
+        return heartbeat
+    return None
+
+
+def _is_lidax_outside_heartbeat(value: object) -> bool:
+    return _lidax_outside_heartbeat(value) is not None
+
+
+def _safe_drive_heartbeat(value: object) -> bool:
+    heartbeat = _lidax_outside_heartbeat(value)
+    return (
+        heartbeat is not None and _safe_drive_battery(heartbeat.candidate_battery_level)
     )
 
 

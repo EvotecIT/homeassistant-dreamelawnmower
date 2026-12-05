@@ -1367,13 +1367,14 @@ class _DreameMowerDeviceCommandMixin(_DreameMowerDeviceContext):
         siid, piid, payload = self._prepare_remote_control_step(
             rotation, velocity, prompt
         )
+        self._remote_control = True
         response: list[dict[str, Any]] | None = self._protocol.set_property(siid, piid, payload, 1)
         return response
 
     def _prepare_remote_control_step(
         self, rotation: int, velocity: int, prompt: bool | None,
     ) -> tuple[int, int, str]:
-        """Prepare the shared remote-control payload and local activity flag."""
+        """Prepare the shared remote-control payload."""
         if self.status.fast_mapping:
             raise InvalidActionException("Cannot remote control mower while fast mapping")
 
@@ -1391,7 +1392,6 @@ class _DreameMowerDeviceCommandMixin(_DreameMowerDeviceContext):
             ),
             "random": randrange(65535),
         }
-        self._remote_control = True
         mapping = self.property_mapping[DreameMowerProperty.REMOTE_CONTROL]
         return mapping["siid"], mapping["piid"], payload
 

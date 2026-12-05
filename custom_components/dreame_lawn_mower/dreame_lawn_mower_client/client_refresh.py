@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from .client_cleanup import OwnedCleanup
     from .cloud_session import DreameCloudSession
     from .device import DreameMowerDevice
-    from .device_property_read import LidaxVideoStateRead
+    from .device_property_read import LidaxRemoteControlRead, LidaxVideoStateRead
 
 
 async def _run_state_worker[T](operation: Callable[[], T], cancelled: Event) -> T:
@@ -76,6 +76,7 @@ async def async_update_device(
     deadline: float | None = None,
     _cleanup: OwnedCleanup | None = None,
     video_read: LidaxVideoStateRead | None = None,
+    remote_read: LidaxRemoteControlRead | None = None,
 ) -> DreameMowerDevice:
     """Use native startup metadata and RPC with owned legacy state callbacks."""
     if _cleanup is not None:
@@ -166,13 +167,15 @@ async def async_update_device(
                         device.data,
                         ready=device._ready,
                         require_fresh_state=force_request_properties,
+                        remote_control_read=remote_read is not None,
                     )
                     if requests:
                         async with protocol.async_rpc_operation(
                             deadline=rpc_deadline,
                         ) as request_id:
-                            if video_read is not None:
-                                video_read.begin(device)
+                            evidence_read = video_read or remote_read
+                            if evidence_read is not None:
+                                evidence_read.begin(device)
                             results = await cloud.async_read_device_properties(
                                 client._descriptor.did,
                                 protocol._host,
@@ -202,6 +205,7 @@ async def async_update_device(
                                 results,
                                 require_fresh_state=force_request_properties,
                                 video_read=video_read,
+                                remote_read=remote_read,
                             )
                         except VideoStateEvidenceError:
                             raise
