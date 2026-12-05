@@ -738,9 +738,7 @@ class DreameCloudSession:
                 # are written. Share the pool without modifying the caller's session.
                 trace = TraceConfig()
 
-                async def guard_send(
-                    _session: ClientSession, _context: Any, _params: Any,
-                ) -> None:
+                async def guard_send(*_: object) -> None:
                     on_send()
 
                 trace.on_request_headers_sent.append(guard_send)
