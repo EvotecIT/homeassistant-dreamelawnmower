@@ -45,6 +45,7 @@ from .test_async_cloud_session import (
     "task_change_during_login", "task_flags_fault_during_login", "task_flags",
     "task_flags_failed_charging_during_login",
     "task_flags_failed_charging_after_clock_shift",
+    "queued_task_before_read", "task_flags_queued_task_before_read",
     "charging", "cached_charging", "charging_poll_during_login",
     "fresh_not_charging", "newer_docked",
     "returning", "other_model", "stop",
@@ -60,6 +61,9 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
     reads = 0
     writes = []
     device = None
+    mqtt_owner = None
+    release_mqtt = None
+    task_queued_before_read = case.endswith("queued_task_before_read")
     delayed_updates = {
         "fault_during_login", "battery_poll_during_login",
         "queued_fault_during_login", "handoff_fault_during_login",
@@ -67,6 +71,7 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
         "task_flags_fault_during_login",
         "task_flags_failed_charging_during_login",
         "task_flags_failed_charging_after_clock_shift",
+        "queued_task_before_read", "task_flags_queued_task_before_read",
     }
     task_flags = case.startswith("task_flags")
     pending_cases = {"queued_fault_during_login", "handoff_fault_during_login"}
@@ -82,7 +87,11 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
         nonlocal reads
         if request.path == strings[17]:
             if reads:
-                if case == "battery_poll_during_login":
+                if task_queued_before_read:
+                    release_mqtt.set()
+                    assert mqtt_owner._task is not None
+                    await asyncio.wait_for(mqtt_owner._task, 2)
+                elif case == "battery_poll_during_login":
                     await asyncio.to_thread(device._handle_properties, [
                         {"did": str(DreameMowerProperty.BATTERY_LEVEL.value),
                          "siid": 3, "piid": 1, "code": 0, "value": 19},
@@ -158,7 +167,7 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
         return web.json_response({"code": 0, "data": {"result": rows}})
 
     async def scenario():
-        nonlocal device
+        nonlocal device, mqtt_owner, release_mqtt
         release_mqtt = asyncio.Event()
         deferred = []
         for attr in ("cloud_connected", "device_connected"):
@@ -199,8 +208,9 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                 monkeypatch.setattr(
                     client, "_async_update_device", refresh_then_expire_cloud_login,
                 )
-            if case in pending_cases:
+            if case in pending_cases or task_queued_before_read:
                 owner = client_mqtt_messages.NativeMqttMessages(client, device)
+                mqtt_owner = owner
                 device._native_message_receiver = owner.request
                 device._native_drive_telemetry_pending = owner.drive_telemetry_pending
                 consume = owner._consume
@@ -225,6 +235,8 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
             try:
                 if case == "stale_mqtt":
                     await publish(1, 1, heartbeat)
+                elif task_queued_before_read:
+                    await publish(4, 7, 5)
                 velocity = 0 if case == "stop" else 100
                 move = client.async_remote_control_move_step(
                     velocity=velocity, prompt=False,

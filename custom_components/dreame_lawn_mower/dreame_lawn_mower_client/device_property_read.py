@@ -3,7 +3,7 @@
 import copy
 import time
 from collections.abc import Generator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypedDict
 
@@ -150,6 +150,21 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
     task_state_changed_at: float | None = None
     has_task_evidence: bool = False
     prepared_task_state: tuple[object, ...] | None = None
+    realtime_at_start: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def begin(self, device: "DreameMowerDevice") -> None:
+        self.realtime_at_start = device.realtime_properties.copy()
+        _LidaxPropertyRead.begin(self, device)
+
+    def _safety_update(
+        self, device: "DreameMowerDevice", key: str,
+    ) -> dict[str, Any] | None:
+        # A message received before the read can still change the applied
+        # state during it. That can veto a move, but can't supply fresh evidence.
+        entry = device.realtime_properties.get(key)
+        if entry is not None and entry is not self.realtime_at_start.get(key):
+            return entry
+        return self.newer_property(device, key)
 
     def record(self, device: "DreameMowerDevice", results: object) -> None:
         if (
@@ -220,7 +235,7 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
 
     def _conflicts(self, device: "DreameMowerDevice", state: int) -> bool:
         for key in _DRIVE_REALTIME_KEYS:
-            entry = self.newer_property(device, key)
+            entry = self._safety_update(device, key)
             if entry is None:
                 continue
             if entry.get("code") not in (None, 0):
@@ -244,7 +259,7 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
     def _newer_task_telemetry(self, device: "DreameMowerDevice") -> bool:
         for prop in _ADDITIONAL_DRIVE_TASK_PROPERTIES:
             mapping = device.property_mapping.get(prop)
-            if mapping is not None and self.newer_property(
+            if mapping is not None and self._safety_update(
                 device, f"{mapping['siid']}.{mapping['piid']}",
             ) is not None:
                 # Some task properties are received only in the realtime cache.
@@ -267,7 +282,7 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
                 or self._newer_task_telemetry(device)):
             return False
         if self.state is None:
-            latest_error = self.newer_property(device, MOWER_ERROR_PROPERTY_KEY)
+            latest_error = self._safety_update(device, MOWER_ERROR_PROPERTY_KEY)
             return (
                 self.has_task_evidence
                 and (
@@ -275,7 +290,7 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
                     or _lidax_clear_error(latest_error.get("value"))
                 )
                 and not any(
-                    (entry := self.newer_property(device, key)) is not None
+                    (entry := self._safety_update(device, key)) is not None
                     and (
                         entry.get("code") not in (None, 0) or entry.get("value") is None
                     )
