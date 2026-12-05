@@ -8,13 +8,13 @@ import logging
 import time
 from collections import deque
 from collections.abc import Callable, Generator
+from threading import Lock
 from typing import TYPE_CHECKING, Any
 
 from .client_device_actions import async_run_device_plan
 from .client_state_reads import async_read_device_state
 from .device_action_plan import DevicePlanEffect
-from .device_property_read import REMOTE_CONTROL_PROPERTIES, TASK_DECISION_PROPERTIES
-from .device_types import DreameMowerProperty
+from .device_property_read import DRIVE_SAFETY_PROPERTIES
 from .exceptions import DreameLawnMowerConnectionError
 
 if TYPE_CHECKING:
@@ -33,25 +33,28 @@ class NativeMqttMessages:
         self._client, self._device = client, device
         self._protocol = device._protocol.cloud
         self._loop = asyncio.get_running_loop()
-        self._messages: deque[tuple[int, dict[str, Any] | None, float | None]] = deque()
+        self._messages: deque[
+            tuple[int, dict[str, Any] | None, float | None, bool]
+        ] = deque()
         self._generation = device._mqtt_generation
         self._task: asyncio.Task[None] | None = None
-        self._applying_drive_telemetry = False
-        drive_properties = TASK_DECISION_PROPERTIES | REMOTE_CONTROL_PROPERTIES | {
-            DreameMowerProperty.RELOCATION_STATUS,
-        }
+        self._drive_telemetry_lock = Lock()
+        self._pending_drive_telemetry = 0
         self._drive_property_keys = ((1, 1),) + tuple(
             (mapping["siid"], mapping["piid"])
             for prop, mapping in device.property_mapping.items()
-            if prop in drive_properties
+            if prop in DRIVE_SAFETY_PROPERTIES
         )
 
     def drive_telemetry_pending(self) -> bool:
         """Check safety updates on the event loop without waiting for callbacks."""
-        return self._applying_drive_telemetry or any(
-            self._is_drive_telemetry(message)
-            for _, message, _ in self._messages
-        )
+        with self._drive_telemetry_lock:
+            return self._pending_drive_telemetry != 0
+
+    def _discard(self, drive_telemetry: bool) -> None:
+        if drive_telemetry:
+            with self._drive_telemetry_lock:
+                self._pending_drive_telemetry -= 1
 
     def _is_drive_telemetry(self, message: dict[str, Any] | None) -> bool:
         if message is None:
@@ -79,20 +82,29 @@ class NativeMqttMessages:
         """Detach a Paho payload without waiting for worker-owned device state."""
         if not self._active() or not self._device._ready or self._loop.is_closed():
             return
-        try:
-            received_at = time.monotonic()
-            snapshot = copy.deepcopy(message)
-            self._dispatch(
-                lambda: self._enqueue(self._generation, snapshot, received_at)
-            )
-        except RuntimeError:
-            if not self._loop.is_closed():
-                raise
+        self._schedule(message, time.monotonic())
 
     def request_connected(self) -> None:
         """Order reconnect before subsequent Paho messages without taking a lock."""
         if self._active() and not self._loop.is_closed():
-            self._dispatch(self._enqueue_connected)
+            self._schedule(None, None)
+
+    def _schedule(
+        self, message: dict[str, Any] | None, received_at: float | None,
+    ) -> None:
+        drive_telemetry = self._is_drive_telemetry(message)
+        if drive_telemetry:
+            with self._drive_telemetry_lock:
+                self._pending_drive_telemetry += 1
+        try:
+            snapshot = copy.deepcopy(message)
+            self._dispatch(
+                lambda: self._enqueue(snapshot, received_at, drive_telemetry)
+            )
+        except BaseException as error:
+            self._discard(drive_telemetry)
+            if not isinstance(error, RuntimeError) or not self._loop.is_closed():
+                raise
 
     def _dispatch(self, callback: Callable[[], None]) -> None:
         try:
@@ -104,20 +116,18 @@ class NativeMqttMessages:
         else:
             self._loop.call_soon_threadsafe(callback)
 
-    def _enqueue_connected(self) -> None:
-        if self._active():
-            self._generation += 1
-            self._enqueue(self._generation, None, None)
-
     def _enqueue(
         self,
-        generation: int,
         message: dict[str, Any] | None,
         received_at: float | None,
+        drive_telemetry: bool,
     ) -> None:
         if not self._active():
+            self._discard(drive_telemetry)
             return
-        self._messages.append((generation, message, received_at))
+        if message is None:
+            self._generation += 1
+        self._messages.append((self._generation, message, received_at, drive_telemetry))
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._consume())
             self._client._cloud_read_tasks.add(self._task)
@@ -135,11 +145,12 @@ class NativeMqttMessages:
     async def _consume(self) -> None:
         try:
             while self._messages and self._active():
-                generation, message, received_at = self._messages.popleft()
+                generation, message, received_at, drive_telemetry = (
+                    self._messages.popleft()
+                )
                 try:
                     if message is not None and generation != self._generation:
                         continue
-                    self._applying_drive_telemetry = self._is_drive_telemetry(message)
                     if message is None or self._device._mqtt_generation != generation:
 
                         def connected(
@@ -184,10 +195,12 @@ class NativeMqttMessages:
                         "MQTT message application failed (%s)", type(error).__name__
                     )
                 finally:
-                    self._applying_drive_telemetry = False
+                    self._discard(drive_telemetry)
         finally:
             # Shutdown or owner replacement invalidates the queued messages too.
-            self._messages.clear()
+            while self._messages:
+                _, _, _, drive_telemetry = self._messages.popleft()
+                self._discard(drive_telemetry)
 
     def _completed(self, task: asyncio.Task[None]) -> None:
         self._client._cloud_read_tasks.discard(task)

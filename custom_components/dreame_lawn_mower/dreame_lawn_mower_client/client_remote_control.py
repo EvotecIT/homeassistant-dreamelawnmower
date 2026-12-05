@@ -80,6 +80,8 @@ async def async_remote_control_step(
                 if (rotation or velocity) and support.state_block_reason:
                     raise DreameLawnMowerConnectionError(support.state_block_reason)
                 require_fresh_evidence(device)
+                if remote_read is not None:
+                    remote_read.prepare(device)
                 siid, piid, payload = device._prepare_remote_control_step(
                     rotation, velocity, prompt,
                 )
@@ -101,7 +103,6 @@ async def async_remote_control_step(
                     "Device changed after remote-control preparation"
                 )
             def on_dispatch() -> None:
-                # The cloud lock and authentication can also require waiting.
                 # Do not acquire the state lock under RPC ownership.
                 if client._closing or client._device is not device:
                     raise DreameLawnMowerConnectionError(
@@ -109,7 +110,7 @@ async def async_remote_control_step(
                     )
                 require_fresh_evidence(device)
                 pending = device._native_drive_telemetry_pending
-                if (remote_read is not None and remote_read.state is not None
+                if (remote_read is not None
                         and pending is not None and pending()):
                     raise DreameLawnMowerConnectionError(
                         "New mower telemetry is pending before manual drive."
@@ -120,7 +121,8 @@ async def async_remote_control_step(
             return await cloud.async_command_device_property(
                 client._descriptor.did, protocol._host, request_id,
                 siid, piid, payload, deadline=deadline,
-                on_dispatch=on_dispatch,
+                on_dispatch=on_dispatch if remote_read is None else None,
+                on_send=on_dispatch if remote_read is not None else None,
             )
 
         try:

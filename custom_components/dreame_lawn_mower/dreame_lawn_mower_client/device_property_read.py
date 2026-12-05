@@ -47,6 +47,12 @@ REMOTE_CONTROL_PROPERTIES = frozenset({
     DreameMowerProperty.BATTERY_LEVEL,
     DreameMowerProperty.CHARGING_STATUS,
 })
+_ADDITIONAL_DRIVE_TASK_PROPERTIES = (
+    TASK_DECISION_PROPERTIES - {DreameMowerProperty.STATE}
+) | {DreameMowerProperty.RELOCATION_STATUS}
+DRIVE_SAFETY_PROPERTIES = (
+    _ADDITIONAL_DRIVE_TASK_PROPERTIES | REMOTE_CONTROL_PROPERTIES
+) | {DreameMowerProperty.STATE}
 _CHARGING_STATUS_KEY = "3.2"
 
 
@@ -136,6 +142,7 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
     state: int | None = None
     task_state_changed_at: float | None = None
     has_task_evidence: bool = False
+    prepared_task_state: tuple[object, ...] | None = None
 
     def record(self, device: "DreameMowerDevice", results: object) -> None:
         if (
@@ -233,11 +240,42 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
                 return True
         return False
 
+    def _newer_task_telemetry(self, device: "DreameMowerDevice") -> bool:
+        for prop in _ADDITIONAL_DRIVE_TASK_PROPERTIES:
+            mapping = device.property_mapping.get(prop)
+            if mapping is not None and self.newer_property(
+                device, f"{mapping['siid']}.{mapping['piid']}",
+            ) is not None:
+                # Some task properties are received only in the realtime cache.
+                return True
+        return False
+
+    def _task_state(self, device: "DreameMowerDevice") -> tuple[object, ...]:
+        heartbeat = device.realtime_properties.get(MOWER_RAW_STATUS_PROPERTY_KEY, {})
+        return (
+            *(device.data.get(prop.value) for prop in DRIVE_SAFETY_PROPERTIES),
+            heartbeat.get("value"),
+        )
+
+    def prepare(self, device: "DreameMowerDevice") -> None:
+        if self.has_task_evidence:
+            self.prepared_task_state = self._task_state(device)
+
     def still_safe(self, device: "DreameMowerDevice") -> bool:
-        if self.generation != device._mqtt_generation:
+        if (self.generation != device._mqtt_generation
+                or self._newer_task_telemetry(device)):
             return False
         if self.state is None:
-            return self.has_task_evidence
+            latest_error = self.newer_property(device, MOWER_ERROR_PROPERTY_KEY)
+            return (
+                self.has_task_evidence
+                and (latest_error is None or (
+                    latest_error.get("code") in (None, 0)
+                    and _lidax_clear_error(latest_error.get("value"))
+                ))
+                and (self.prepared_task_state is None
+                     or self.prepared_task_state == self._task_state(device))
+            )
         battery = device.data.get(DreameMowerProperty.BATTERY_LEVEL.value)
         charging = device.data.get(DreameMowerProperty.CHARGING_STATUS.value)
         return (
@@ -328,6 +366,10 @@ def apply_device_property_response_plan(
         except DeviceUpdateFailedException:
             if remote_read is not None:
                 remote_read.record(device, results)
+                if remote_read._newer_task_telemetry(device):
+                    raise DeviceUpdateFailedException(
+                        "Newer mower task telemetry conflicted with manual drive."
+                    ) from None
                 received_at = time.time()
                 remote_read.task_state_changed_at = received_at
                 return (yield from device._handle_properties_plan(

@@ -38,9 +38,12 @@ from .test_async_cloud_session import (
 @pytest.mark.parametrize("case", [
     "paused", "repeat", "legacy_repeat", "unsupported_optional_properties",
     "fresh_mqtt",
-    "stale_mqtt", "fault", "missing_error", "newer_fault", "low_battery",
+    "stale_mqtt", "fault", "missing_error", "newer_fault",
+    "low_battery", "low_battery_row",
     "newer_low_battery", "fault_during_login", "battery_poll_during_login",
-    "queued_fault_during_login", "charging", "cached_charging_during_login",
+    "queued_fault_during_login", "handoff_fault_during_login", "fault_while_connecting",
+    "task_change_during_login", "task_flags_fault_during_login", "task_flags",
+    "charging", "cached_charging", "charging_poll_during_login",
     "fresh_not_charging", "newer_docked",
     "returning", "other_model", "stop",
 ])
@@ -57,8 +60,13 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
     device = None
     delayed_updates = {
         "fault_during_login", "battery_poll_during_login",
-        "queued_fault_during_login", "cached_charging_during_login",
+        "queued_fault_during_login", "handoff_fault_during_login",
+        "charging_poll_during_login", "task_change_during_login",
+        "task_flags_fault_during_login",
     }
+    task_flags = case in {"task_flags", "task_flags_fault_during_login"}
+    pending_cases = {"queued_fault_during_login", "handoff_fault_during_login"}
+    changed_cases = delayed_updates | {"cached_charging", "fault_while_connecting"}
 
     async def publish(siid, piid, value):
         await asyncio.to_thread(device._message_callback, {
@@ -75,12 +83,14 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                         {"did": str(DreameMowerProperty.BATTERY_LEVEL.value),
                          "siid": 3, "piid": 1, "code": 0, "value": 19},
                     ])
-                elif case == "cached_charging_during_login":
+                elif case == "charging_poll_during_login":
                     await asyncio.to_thread(device._handle_properties, [
                         {"did": str(DreameMowerProperty.CHARGING_STATUS.value),
                          "siid": 3, "piid": 2, "code": 0,
                          "value": DreameMowerChargingStatus.CHARGING},
                     ])
+                elif case == "task_change_during_login":
+                    await publish(4, 7, 5)
                 else:
                     await publish(2, 2, 55)
             return web.json_response(login_response(strings))
@@ -99,8 +109,15 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                 del values[2, 2]
             if case == "fresh_not_charging":
                 values[3, 2] = DreameMowerChargingStatus.NOT_CHARGING
+            if case == "low_battery_row":
+                assert any(
+                    (row["siid"], row["piid"]) == (3, 1) for row in body["params"]
+                )
+                values[3, 1] = 19
             if case not in {"fresh_mqtt", "stale_mqtt"}:
                 values[1, 1] = heartbeat
+            if task_flags:
+                values.update({(4, 1): 0, (4, 7): 0, (4, 17): 0})
             rows = [
                 {**row, "code": 0, "value": values[key]}
                 for row in body["params"]
@@ -130,6 +147,7 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
     async def scenario():
         nonlocal device
         release_mqtt = asyncio.Event()
+        deferred = []
         for attr in ("cloud_connected", "device_connected"):
             monkeypatch.setattr(DreameMowerDevice, attr, property(lambda _: True))
         async with server(monkeypatch, handler), ClientSession() as session:
@@ -148,9 +166,13 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
             device.available = True
             device._last_settings_request = time.time()
             device.data[DreameMowerProperty.STATE.value] = DreameMowerState.PAUSED
-            if case in {"cached_charging_during_login", "fresh_not_charging"}:
+            if case in {"cached_charging", "fresh_not_charging"}:
                 device.data[DreameMowerProperty.CHARGING_STATUS.value] = (
                     DreameMowerChargingStatus.CHARGING
+                )
+            elif case == "charging_poll_during_login":
+                device.data[DreameMowerProperty.CHARGING_STATUS.value] = (
+                    DreameMowerChargingStatus.NOT_CHARGING
                 )
             monkeypatch.setattr(device, "schedule_update", lambda *_: None)
             if case in delayed_updates:
@@ -164,7 +186,7 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                 monkeypatch.setattr(
                     client, "_async_update_device", refresh_then_expire_cloud_login,
                 )
-            if case == "queued_fault_during_login":
+            if case in pending_cases:
                 owner = client_mqtt_messages.NativeMqttMessages(client, device)
                 device._native_message_receiver = owner.request
                 device._native_drive_telemetry_pending = owner.drive_telemetry_pending
@@ -175,6 +197,18 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                     await consume()
 
                 monkeypatch.setattr(owner, "_consume", hold_pending_messages)
+                if case == "handoff_fault_during_login":
+                    monkeypatch.setattr(owner, "_dispatch", deferred.append)
+            if case == "fault_while_connecting":
+                connector = session.connector
+                connect = connector.connect
+
+                async def connect_after_fault(*args, **kwargs):
+                    if reads:
+                        await publish(2, 2, 55)
+                    return await connect(*args, **kwargs)
+
+                monkeypatch.setattr(connector, "connect", connect_after_fault)
             try:
                 if case == "stale_mqtt":
                     await publish(1, 1, heartbeat)
@@ -185,20 +219,28 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                 if case in {
                     "paused", "repeat", "legacy_repeat", "fresh_mqtt", "stop",
                     "unsupported_optional_properties", "fresh_not_charging",
+                    "task_flags",
                 }:
                     assert await move == [{"code": 0}]
                     command, = writes
                     assert (command["siid"], command["piid"]) == (4, 15)
                     assert json.loads(command["value"])["spdv"] == velocity
                 else:
-                    error = "[Pp]ending|changed" if case in delayed_updates else "Fresh"
+                    if case in pending_cases:
+                        error = "New mower telemetry is pending"
+                    elif case in changed_cases:
+                        error = "Mower safety evidence changed"
+                    else:
+                        error = "Fresh"
                     with pytest.raises(DreameLawnMowerConnectionError, match=error):
                         await move
                     assert not writes
                     assert not device._remote_control
                 assert reads == (0 if case == "stop" else 1)
-                assert getattr(device, "_fresh_task_state", None) is None
+                assert bool(getattr(device, "_fresh_task_state", None)) == task_flags
             finally:
+                for enqueue in deferred:
+                    enqueue()
                 release_mqtt.set()
                 await client.async_close()
 
