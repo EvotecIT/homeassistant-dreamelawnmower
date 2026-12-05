@@ -26,7 +26,11 @@ from .app_protocol import (
     mower_realtime_property_name,
     mower_state_key,
 )
-from .device_property_read import TASK_DECISION_PROPERTIES, build_device_property_request
+from .device_property_read import (
+    DRIVE_SAFETY_PROPERTIES,
+    TASK_DECISION_PROPERTIES,
+    build_device_property_request,
+)
 from .device_context import _DreameMowerDeviceContext
 from .device_code_semantics import (
     MowerDeviceCodeTier,
@@ -585,8 +589,9 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
             "changed_at": changed_at,
         }
         if (
-            key in (MOWER_STATE_PROPERTY_KEY, MOWER_RAW_STATUS_PROPERTY_KEY)
-            and mqtt_received_monotonic is not None
+            mqtt_received_monotonic is not None
+            and (key in (MOWER_STATE_PROPERTY_KEY, MOWER_RAW_STATUS_PROPERTY_KEY)
+                 or property_enum in DRIVE_SAFETY_PROPERTIES)
         ):
             entry["mqtt_received_monotonic"] = mqtt_received_monotonic
         if key == MOWER_STATE_PROPERTY_KEY:

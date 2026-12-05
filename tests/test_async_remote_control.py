@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -10,15 +11,23 @@ import pytest
 from aiohttp import ClientSession, web
 
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
-    device_commands,
+    DreameLawnMowerClient,
+    DreameLawnMowerDescriptor,
+    client_mqtt_messages,
+)
+from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device import (
+    DreameMowerDevice,
 )
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device_types import (
+    DreameMowerChargingStatus,
     DreameMowerProperty,
-    DreameMowerStatus,
+    DreameMowerState,
+    DreameMowerStateOld,
 )
 
 from .test_async_app_commands import client_for
 from .test_async_cloud_session import (
+    OPTIONS,
     DreameLawnMowerConnectionError,
     cloud_strings,
     login_response,
@@ -26,16 +35,245 @@ from .test_async_cloud_session import (
 )
 
 
+@pytest.mark.parametrize("case", [
+    "paused", "repeat", "legacy_repeat", "unsupported_optional_properties",
+    "fresh_mqtt",
+    "stale_mqtt", "fault", "missing_error", "newer_fault",
+    "low_battery", "low_battery_row",
+    "newer_low_battery", "fault_during_login", "battery_poll_during_login",
+    "queued_fault_during_login", "handoff_fault_during_login", "fault_while_connecting",
+    "task_change_during_login", "task_flags_fault_during_login", "task_flags",
+    "task_flags_failed_charging_during_login",
+    "task_flags_failed_charging_after_clock_shift",
+    "queued_task_before_read", "task_flags_queued_task_before_read",
+    "charging", "cached_charging", "charging_poll_during_login",
+    "fresh_not_charging", "newer_docked",
+    "returning", "other_model", "stop",
+])
+def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
+    strings = cloud_strings("mova")
+    heartbeat = [0xCE] + [0] * 19 + [0xCE]
+    heartbeat[11:15] = [79, 1, 0xFF, 0x84]
+    if case == "charging":
+        heartbeat[11] += 128
+    elif case == "low_battery":
+        heartbeat[11] = 19
+    reads = 0
+    writes = []
+    device = None
+    mqtt_owner = None
+    release_mqtt = None
+    task_queued_before_read = case.endswith("queued_task_before_read")
+    delayed_updates = {
+        "fault_during_login", "battery_poll_during_login",
+        "queued_fault_during_login", "handoff_fault_during_login",
+        "charging_poll_during_login", "task_change_during_login",
+        "task_flags_fault_during_login",
+        "task_flags_failed_charging_during_login",
+        "task_flags_failed_charging_after_clock_shift",
+        "queued_task_before_read", "task_flags_queued_task_before_read",
+    }
+    task_flags = case.startswith("task_flags")
+    pending_cases = {"queued_fault_during_login", "handoff_fault_during_login"}
+    changed_cases = delayed_updates | {"cached_charging", "fault_while_connecting"}
+
+    async def publish(siid, piid, value):
+        await asyncio.to_thread(device._message_callback, {
+            "method": "properties_changed",
+            "params": [{"siid": siid, "piid": piid, "value": value}],
+        })
+
+    async def handler(request):
+        nonlocal reads
+        if request.path == strings[17]:
+            if reads:
+                if task_queued_before_read:
+                    release_mqtt.set()
+                    assert mqtt_owner._task is not None
+                    await asyncio.wait_for(mqtt_owner._task, 2)
+                elif case == "battery_poll_during_login":
+                    await asyncio.to_thread(device._handle_properties, [
+                        {"did": str(DreameMowerProperty.BATTERY_LEVEL.value),
+                         "siid": 3, "piid": 1, "code": 0, "value": 19},
+                    ])
+                elif case == "charging_poll_during_login":
+                    await asyncio.to_thread(device._handle_properties, [
+                        {"did": str(DreameMowerProperty.CHARGING_STATUS.value),
+                         "siid": 3, "piid": 2, "code": 0,
+                         "value": DreameMowerChargingStatus.CHARGING},
+                    ])
+                elif case == "task_change_during_login":
+                    await publish(4, 7, 5)
+                elif case.startswith("task_flags_failed_charging"):
+                    with monkeypatch.context() as mqtt_clock:
+                        if case.endswith("clock_shift"):
+                            earlier = time.time() - 60
+                            mqtt_clock.setattr(time, "time", lambda: earlier)
+                        await asyncio.to_thread(device._message_callback, {
+                            "method": "properties_changed",
+                            "params": [{"siid": 3, "piid": 2, "code": -4004}],
+                        })
+                else:
+                    await publish(2, 2, 55)
+            return web.json_response(login_response(strings))
+        body = (await request.json())["data"]
+        if body["method"] == "get_properties":
+            reads += 1
+            values = {
+                (2, 1): {
+                    "repeat": DreameMowerState.REMOTE_CONTROL,
+                    "legacy_repeat": DreameMowerStateOld.REMOTE_CONTROL,
+                    "returning": DreameMowerState.RETURNING,
+                }.get(case, DreameMowerState.PAUSED),
+                (2, 2): 55 if case == "fault" else -1,
+            }
+            if case == "missing_error":
+                del values[2, 2]
+            if case == "fresh_not_charging":
+                values[3, 2] = DreameMowerChargingStatus.NOT_CHARGING
+            if case == "low_battery_row":
+                assert any(
+                    (row["siid"], row["piid"]) == (3, 1) for row in body["params"]
+                )
+                values[3, 1] = 19
+            if case not in {"fresh_mqtt", "stale_mqtt"}:
+                values[1, 1] = heartbeat
+            if task_flags:
+                values.update({(4, 1): 0, (4, 7): 0, (4, 17): 0})
+            rows = [
+                {**row, "code": 0, "value": values[key]}
+                for row in body["params"]
+                if (key := (row["siid"], row["piid"])) in values
+            ]
+            if case == "fresh_mqtt":
+                await publish(1, 1, heartbeat)
+            elif case == "newer_fault":
+                await publish(2, 2, 55)
+            elif case == "newer_low_battery":
+                await publish(3, 1, 19)
+            elif case == "newer_docked":
+                docked_heartbeat = heartbeat.copy()
+                docked_heartbeat[12:15] = [5, 36, 0]
+                await publish(1, 1, docked_heartbeat)
+            elif case == "unsupported_optional_properties":
+                rows.extend(
+                    {**row, "code": -4004} for row in body["params"]
+                    if (row["siid"], row["piid"]) in {(3, 1), (3, 2)}
+                )
+        else:
+            assert body["method"] == "set_properties"
+            writes.extend(body["params"])
+            rows = [{"code": 0}]
+        return web.json_response({"code": 0, "data": {"result": rows}})
+
+    async def scenario():
+        nonlocal device, mqtt_owner, release_mqtt
+        release_mqtt = asyncio.Event()
+        deferred = []
+        for attr in ("cloud_connected", "device_connected"):
+            monkeypatch.setattr(DreameMowerDevice, attr, property(lambda _: True))
+        async with server(monkeypatch, handler), ClientSession() as session:
+            client = DreameLawnMowerClient(
+                **{**OPTIONS, "account_type": "mova"},
+                descriptor=DreameLawnMowerDescriptor(
+                    did="42", name="Garden",
+                    model=("mova.mower.g2529c" if case == "other_model"
+                           else "mova.mower.g2529d"),
+                    display_model="LiDAX Ultra", account_type="mova", country="eu",
+                ), session=session,
+            )
+            device = client._ensure_device()
+            device._protocol.cloud._host = "host"
+            device._ready = True
+            device.available = True
+            device._last_settings_request = time.time()
+            device.data[DreameMowerProperty.STATE.value] = DreameMowerState.PAUSED
+            if case in {"cached_charging", "fresh_not_charging"}:
+                device.data[DreameMowerProperty.CHARGING_STATUS.value] = (
+                    DreameMowerChargingStatus.CHARGING
+                )
+            elif case == "charging_poll_during_login":
+                device.data[DreameMowerProperty.CHARGING_STATUS.value] = (
+                    DreameMowerChargingStatus.NOT_CHARGING
+                )
+            monkeypatch.setattr(device, "schedule_update", lambda *_: None)
+            if case in delayed_updates:
+                update = client._async_update_device
+
+                async def refresh_then_expire_cloud_login(**kwargs):
+                    result = await update(**kwargs)
+                    client._async_cloud._token = None
+                    return result
+
+                monkeypatch.setattr(
+                    client, "_async_update_device", refresh_then_expire_cloud_login,
+                )
+            if case in pending_cases or task_queued_before_read:
+                owner = client_mqtt_messages.NativeMqttMessages(client, device)
+                mqtt_owner = owner
+                device._native_message_receiver = owner.request
+                device._native_drive_telemetry_pending = owner.drive_telemetry_pending
+                consume = owner._consume
+
+                async def hold_pending_messages():
+                    await release_mqtt.wait()
+                    await consume()
+
+                monkeypatch.setattr(owner, "_consume", hold_pending_messages)
+                if case == "handoff_fault_during_login":
+                    monkeypatch.setattr(owner, "_dispatch", deferred.append)
+            if case == "fault_while_connecting":
+                connector = session.connector
+                connect = connector.connect
+
+                async def connect_after_fault(*args, **kwargs):
+                    if reads:
+                        await publish(2, 2, 55)
+                    return await connect(*args, **kwargs)
+
+                monkeypatch.setattr(connector, "connect", connect_after_fault)
+            try:
+                if case == "stale_mqtt":
+                    await publish(1, 1, heartbeat)
+                elif task_queued_before_read:
+                    await publish(4, 7, 5)
+                velocity = 0 if case == "stop" else 100
+                move = client.async_remote_control_move_step(
+                    velocity=velocity, prompt=False,
+                )
+                if case in {
+                    "paused", "repeat", "legacy_repeat", "fresh_mqtt", "stop",
+                    "unsupported_optional_properties", "fresh_not_charging",
+                    "task_flags",
+                }:
+                    assert await move == [{"code": 0}]
+                    command, = writes
+                    assert (command["siid"], command["piid"]) == (4, 15)
+                    assert json.loads(command["value"])["spdv"] == velocity
+                else:
+                    if case in pending_cases:
+                        error = "New mower telemetry is pending"
+                    elif case in changed_cases:
+                        error = "Mower safety evidence changed"
+                    else:
+                        error = "Fresh"
+                    with pytest.raises(DreameLawnMowerConnectionError, match=error):
+                        await move
+                    assert not writes
+                    assert not device._remote_control
+                assert reads == (0 if case == "stop" else 1)
+                assert bool(getattr(device, "_fresh_task_state", None)) == task_flags
+            finally:
+                for enqueue in deferred:
+                    enqueue()
+                release_mqtt.set()
+                await client.async_close()
+
+    asyncio.run(scenario())
+
+
 def configure(client, *, blocked=False, refresh_error=False):
     device = client._device
-    state = SimpleNamespace(
-        status=SimpleNamespace(fast_mapping=False, status=DreameMowerStatus.CHARGING),
-        _remote_control=False,
-        property_mapping={DreameMowerProperty.REMOTE_CONTROL: {"siid": 4, "piid": 15}},
-    )
-    device._prepare_remote_control_step = lambda *args: (
-        device_commands._DreameMowerDeviceCommandMixin._prepare_remote_control_step(
-            state, *args))
     client._async_update_device = AsyncMock(
         return_value=device,
         side_effect=DreameLawnMowerConnectionError("refresh failed")
@@ -44,7 +282,7 @@ def configure(client, *, blocked=False, refresh_error=False):
     client._remote_control_support_from_device = lambda owner: SimpleNamespace(
         supported=True, state_block_reason="unsafe" if blocked else None,
     )
-    return state
+    return device
 
 
 @pytest.mark.parametrize("account", ["dreame", "mova"])

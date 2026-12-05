@@ -45,6 +45,7 @@ async def async_start_device(
         message_owner = NativeMqttMessages(client, device)
         device._native_message_receiver = message_owner.request
         device._native_connected_receiver = message_owner.request_connected
+        device._native_drive_telemetry_pending = message_owner.drive_telemetry_pending
     manager = device._map_manager
     if manager is not None and manager._native_update_request is None:
         manager._native_update_request = NativeMapPolling(client, device).request

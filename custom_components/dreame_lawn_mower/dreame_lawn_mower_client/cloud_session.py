@@ -8,10 +8,11 @@ import math
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AsyncExitStack
 from typing import Any, Literal
 from urllib.parse import urlencode
 
-from aiohttp import BasicAuth, ClientError, ClientSession, ClientTimeout
+from aiohttp import BasicAuth, ClientError, ClientSession, ClientTimeout, TraceConfig
 
 from .cloud_auth import CloudAuthentication, parse_cloud_authentication
 from .cloud_files import interim_file_params, interim_file_result
@@ -406,6 +407,7 @@ class DreameCloudSession:
         self, did: str, host: str | None, request_id: int,
         siid: int, piid: int, value: Any, *, deadline: float,
         on_dispatch: Callable[[], None] | None = None,
+        on_send: Callable[[], None] | None = None,
     ) -> Any:
         """Write a property once without replaying an uncertain mutation."""
         return await self._async_rpc(
@@ -413,6 +415,7 @@ class DreameCloudSession:
             [{"did": str(did), "siid": siid, "piid": piid, "value": value}],
             timeout=max(0.001, deadline - time.monotonic()),
             deadline=deadline, command=True, on_dispatch=on_dispatch,
+            on_send=on_send,
         )
 
     async def async_read_app_action(
@@ -487,6 +490,7 @@ class DreameCloudSession:
         command: bool = False,
         strict_response: bool = False,
         on_dispatch: Callable[[], None] | None = None,
+        on_send: Callable[[], None] | None = None,
     ) -> Any:
         """Apply the common cloud RPC envelope and absent-result semantics."""
         path = f"/{cloud_rpc_path(self._strings, host)}"
@@ -501,6 +505,7 @@ class DreameCloudSession:
                 timeout=timeout,
                 deadline=deadline,
                 on_dispatch=on_dispatch,
+                on_send=on_send,
             )
         else:
             payload = await self._async_read_response(
@@ -602,6 +607,7 @@ class DreameCloudSession:
         timeout: float,
         deadline: float | None,
         on_dispatch: Callable[[], None] | None = None,
+        on_send: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """Authenticate first; never retry or reauthenticate a dispatched command."""
         end = self._deadline(timeout, deadline)
@@ -617,6 +623,7 @@ class DreameCloudSession:
                         data,
                         end,
                         on_dispatch=on_dispatch,
+                        on_send=on_send,
                     )
                     if status == 401:
                         # A later operation can log in again, but this command
@@ -712,6 +719,7 @@ class DreameCloudSession:
         *,
         http_method: Literal["GET", "POST"] = "POST",
         on_dispatch: Callable[[], None] | None = None,
+        on_send: Callable[[], None] | None = None,
     ) -> tuple[int, dict[str, Any]]:
         request_headers = dict(headers)
         request_headers["Accept-Encoding"] = "gzip, deflate"
@@ -723,17 +731,37 @@ class DreameCloudSession:
             raise DreameLawnMowerConnectionError("Cloud session is closed")
         if on_dispatch is not None:
             on_dispatch()
-        async with self._session.request(
-            http_method,
-            url,
-            headers=request_headers,
-            auth=auth,
-            data=data,
-            timeout=ClientTimeout(total=remaining),
-            allow_redirects=False,
-            raise_for_status=False,
-            auto_decompress=False,
-        ) as response:
+        async with AsyncExitStack() as stack:
+            session = self._session
+            if on_send is not None:
+                # This signal runs after connection acquisition, before headers
+                # are written. Share the pool without modifying the caller's session.
+                trace = TraceConfig()
+
+                async def guard_send(*_: object) -> None:
+                    on_send()
+
+                trace.on_request_headers_sent.append(guard_send)
+                session = await stack.enter_async_context(ClientSession(
+                    connector=session.connector,
+                    connector_owner=False,
+                    cookie_jar=session.cookie_jar,
+                    headers=session.headers,
+                    skip_auto_headers=session.skip_auto_headers,
+                    trust_env=session.trust_env,
+                    trace_configs=[*session.trace_configs, trace],
+                ))
+            response = await stack.enter_async_context(session.request(
+                http_method,
+                url,
+                headers=request_headers,
+                auth=auth,
+                data=data,
+                timeout=ClientTimeout(total=remaining),
+                allow_redirects=False,
+                raise_for_status=False,
+                auto_decompress=False,
+            ))
             body = await async_read_bounded_response(
                 response,
                 max_bytes=MAX_CLOUD_RESPONSE_BYTES,
