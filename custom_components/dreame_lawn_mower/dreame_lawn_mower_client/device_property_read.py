@@ -54,6 +54,13 @@ DRIVE_SAFETY_PROPERTIES = (
     _ADDITIONAL_DRIVE_TASK_PROPERTIES | REMOTE_CONTROL_PROPERTIES
 ) | {DreameMowerProperty.STATE}
 _CHARGING_STATUS_KEY = "3.2"
+_DRIVE_REALTIME_KEYS = (
+    MOWER_STATE_PROPERTY_KEY,
+    MOWER_RAW_STATUS_PROPERTY_KEY,
+    MOWER_ERROR_PROPERTY_KEY,
+    MOWER_BATTERY_PROPERTY_KEY,
+    _CHARGING_STATUS_KEY,
+)
 
 
 @dataclass(slots=True)
@@ -212,13 +219,7 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
         self.state = state
 
     def _conflicts(self, device: "DreameMowerDevice", state: int) -> bool:
-        for key in (
-            MOWER_STATE_PROPERTY_KEY,
-            MOWER_RAW_STATUS_PROPERTY_KEY,
-            MOWER_ERROR_PROPERTY_KEY,
-            MOWER_BATTERY_PROPERTY_KEY,
-            _CHARGING_STATUS_KEY,
-        ):
+        for key in _DRIVE_REALTIME_KEYS:
             entry = self.newer_property(device, key)
             if entry is None:
                 continue
@@ -269,10 +270,17 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
             latest_error = self.newer_property(device, MOWER_ERROR_PROPERTY_KEY)
             return (
                 self.has_task_evidence
-                and (latest_error is None or (
-                    latest_error.get("code") in (None, 0)
-                    and _lidax_clear_error(latest_error.get("value"))
-                ))
+                and (
+                    latest_error is None
+                    or _lidax_clear_error(latest_error.get("value"))
+                )
+                and not any(
+                    (entry := self.newer_property(device, key)) is not None
+                    and (
+                        entry.get("code") not in (None, 0) or entry.get("value") is None
+                    )
+                    for key in _DRIVE_REALTIME_KEYS
+                )
                 and (self.prepared_task_state is None
                      or self.prepared_task_state == self._task_state(device))
             )

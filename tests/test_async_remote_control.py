@@ -43,6 +43,8 @@ from .test_async_cloud_session import (
     "newer_low_battery", "fault_during_login", "battery_poll_during_login",
     "queued_fault_during_login", "handoff_fault_during_login", "fault_while_connecting",
     "task_change_during_login", "task_flags_fault_during_login", "task_flags",
+    "task_flags_failed_charging_during_login",
+    "task_flags_failed_charging_after_clock_shift",
     "charging", "cached_charging", "charging_poll_during_login",
     "fresh_not_charging", "newer_docked",
     "returning", "other_model", "stop",
@@ -63,8 +65,10 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
         "queued_fault_during_login", "handoff_fault_during_login",
         "charging_poll_during_login", "task_change_during_login",
         "task_flags_fault_during_login",
+        "task_flags_failed_charging_during_login",
+        "task_flags_failed_charging_after_clock_shift",
     }
-    task_flags = case in {"task_flags", "task_flags_fault_during_login"}
+    task_flags = case.startswith("task_flags")
     pending_cases = {"queued_fault_during_login", "handoff_fault_during_login"}
     changed_cases = delayed_updates | {"cached_charging", "fault_while_connecting"}
 
@@ -91,6 +95,15 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                     ])
                 elif case == "task_change_during_login":
                     await publish(4, 7, 5)
+                elif case.startswith("task_flags_failed_charging"):
+                    with monkeypatch.context() as mqtt_clock:
+                        if case.endswith("clock_shift"):
+                            earlier = time.time() - 60
+                            mqtt_clock.setattr(time, "time", lambda: earlier)
+                        await asyncio.to_thread(device._message_callback, {
+                            "method": "properties_changed",
+                            "params": [{"siid": 3, "piid": 2, "code": -4004}],
+                        })
                 else:
                     await publish(2, 2, 55)
             return web.json_response(login_response(strings))
