@@ -9,11 +9,13 @@ from collections.abc import Callable, Generator
 from threading import Event, Lock
 from typing import TYPE_CHECKING, Any
 
+from .app_protocol import MOWER_RAW_STATUS_PROPERTY_KEY
 from .client_startup import async_start_device
 from .device_action_plan import DevicePlanEffect
 from .device_property_read import (
     apply_device_property_response_plan,
     build_device_property_request,
+    cache_polled_heartbeat,
 )
 from .device_types import DreameMowerProperty
 from .exceptions import (
@@ -22,6 +24,18 @@ from .exceptions import (
     DreameLawnMowerConnectionError,
     VideoStateEvidenceError,
 )
+
+_SILENT_STATE_POLL_SECONDS = 60
+_STATE_PROPERTIES = (
+    DreameMowerProperty.STATE,
+    DreameMowerProperty.ERROR,
+    DreameMowerProperty.BATTERY_LEVEL,
+    DreameMowerProperty.CHARGING_STATUS,
+    DreameMowerProperty.STATUS,
+    DreameMowerProperty.TASK_STATUS,
+    DreameMowerProperty.CLEANING_PAUSED,
+)
+
 
 if TYPE_CHECKING:
     from .client import DreameLawnMowerClient
@@ -118,7 +132,11 @@ async def async_update_device(
             return device, []
         return device, select_properties(device)
 
+    poll_generation: int | None = None
+    poll_entries: dict[str, Any] = {}
+
     def select_properties(device: DreameMowerDevice) -> list[DreameMowerProperty]:
+        nonlocal poll_generation
         ensure_active()
         properties = device._select_update_properties()
         if (
@@ -131,6 +149,24 @@ async def async_update_device(
             return [DreameMowerProperty.MAP_BACKUP_STATUS]
         if device.status.map_recovery_status:
             return [DreameMowerProperty.MAP_RECOVERY_STATUS]
+        # A broker connection alone does not establish a working subscription.
+        # Limit attempts even when the mower fails to answer the read.
+        now = time.monotonic()
+        if (
+            _cleanup is None
+            and now - device._last_state_refresh >= _SILENT_STATE_POLL_SECONDS
+        ):
+            device._last_state_refresh = now
+            poll_generation = device._mqtt_generation
+            keys = {MOWER_RAW_STATUS_PROPERTY_KEY}
+            for prop in _STATE_PROPERTIES:
+                mapping = device.property_mapping.get(prop)
+                if mapping:
+                    keys.add(f"{mapping['siid']}.{mapping['piid']}")
+            poll_entries.update(
+                (key, device.realtime_properties.get(key)) for key in keys
+            )
+            return list(_STATE_PROPERTIES)
         return []
 
     async def refresh(cloud: DreameCloudSession) -> DreameMowerDevice:
@@ -166,7 +202,8 @@ async def async_update_device(
                         device.property_mapping,
                         device.data,
                         ready=device._ready,
-                        require_fresh_state=force_request_properties,
+                        require_fresh_state=force_request_properties
+                        or poll_generation is not None,
                         remote_control_read=remote_read is not None,
                     )
                     if requests:
@@ -196,10 +233,19 @@ async def async_update_device(
                 def apply(
                     current: DreameMowerDevice,
                 ) -> Generator[DevicePlanEffect, Any]:
-                    if properties:
+                    # Discard the whole fallback sample if newer state arrived
+                    # during I/O. Unrelated map traffic should not starve it.
+                    superseded = poll_generation is not None and (
+                        current._mqtt_generation != poll_generation
+                        or any(current.realtime_properties.get(key) is not entry
+                               for key, entry in poll_entries.items())
+                    )
+                    if properties and not superseded:
                         if video_read is not None:
                             video_read.require_same_connection(current)
                         try:
+                            if poll_generation is not None:
+                                cache_polled_heartbeat(current, results)
                             yield from apply_device_property_response_plan(
                                 current,
                                 results,

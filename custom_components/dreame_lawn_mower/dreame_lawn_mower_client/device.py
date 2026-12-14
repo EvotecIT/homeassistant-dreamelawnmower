@@ -220,6 +220,7 @@ class DreameMowerDevice(
         self._update_timer: Timer | None = None  # Update schedule timer
         self._native_update_scheduler: Callable[[Any, float, bool], None] | None = None
         self._mqtt_generation = 0
+        self._last_state_refresh = time.monotonic()
         self._native_message_receiver: Callable[[dict[str, Any]], None] | None = None
         self._native_connected_receiver: Callable[[], None] | None = None
         self._native_drive_telemetry_pending: Callable[[], bool] | None = None

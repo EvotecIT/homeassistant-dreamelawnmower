@@ -74,6 +74,7 @@ class _DreameMowerDeviceContext:
     _native_message_receiver: Callable[[dict[str, Any]], None] | None
     _native_connected_receiver: Callable[[], None] | None
     _mqtt_generation: int
+    _last_state_refresh: float
     _notice_events: MowerNoticeEventBuffer
     _fresh_task_state: dict[str, Any]
     _update_callback: Callable[[], None] | None
