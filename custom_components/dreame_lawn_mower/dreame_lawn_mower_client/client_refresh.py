@@ -169,6 +169,22 @@ async def async_update_device(
             return list(_STATE_PROPERTIES)
         return []
 
+    def poll_superseded(current: DreameMowerDevice) -> bool:
+        """Ignore only fallback samples overtaken by a reconnect or state update."""
+        if poll_generation is None:
+            return False
+        # The receiver marks reconnects and state messages pending before
+        # the consumer advances the device generation or applies properties.
+        pending = current._native_drive_telemetry_pending
+        return (
+            (pending is not None and pending())
+            or current._mqtt_generation != poll_generation
+            or any(
+                current.realtime_properties.get(key) is not entry
+                for key, entry in poll_entries.items()
+            )
+        )
+
     async def refresh(cloud: DreameCloudSession) -> DreameMowerDevice:
         async with client._refresh_lock:
             try:
@@ -235,18 +251,7 @@ async def async_update_device(
                 def apply(
                     current: DreameMowerDevice,
                 ) -> Generator[DevicePlanEffect, Any]:
-                    # Discard the whole fallback sample if newer state arrived
-                    # during I/O. Unrelated map traffic should not starve it.
-                    # The receiver marks reconnects and state messages pending
-                    # before the consumer advances the device generation.
-                    pending = current._native_drive_telemetry_pending
-                    superseded = poll_generation is not None and (
-                        (pending is not None and pending())
-                        or current._mqtt_generation != poll_generation
-                        or any(current.realtime_properties.get(key) is not entry
-                               for key, entry in poll_entries.items())
-                    )
-                    if properties and not superseded:
+                    if properties and not poll_superseded(current):
                         if video_read is not None:
                             video_read.require_same_connection(current)
                         try:
