@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from typing import Any, Protocol
 
 import voluptuous as vol
@@ -18,6 +19,10 @@ from .coordinator import DreameLawnMowerCoordinator
 from .dreame_lawn_mower_client.client import (
     REMOTE_CONTROL_MAX_ROTATION,
     REMOTE_CONTROL_MAX_VELOCITY,
+)
+from .dreame_lawn_mower_client.exceptions import (
+    DreameLawnMowerCloudAPIError,
+    DreameLawnMowerConnectionError,
 )
 from .dreame_lawn_mower_client.maintenance import normalize_maintenance_item
 from .dreame_lawn_mower_client.mowing_preferences import (
@@ -274,6 +279,27 @@ PLAN_MOWING_PREFERENCE_UPDATE_SCHEMA = vol.Schema(
 )
 
 
+@contextmanager
+def _remote_control_errors() -> Iterator[None]:
+    """Report uncertain delivery without replaying a movement or stop."""
+    try:
+        yield
+    except DreameLawnMowerConnectionError as err:
+        cause = err.__cause__
+        if isinstance(cause, DreameLawnMowerCloudAPIError):
+            if cause.code == 80001:
+                raise HomeAssistantError(
+                    "Cloud timeout (80001). Remote control delivery is unconfirmed. "
+                    "Check the mower in person before sending another command."
+                ) from err
+            raise HomeAssistantError(
+                f"Remote control failed with cloud code {cause.code}."
+            ) from err
+        raise HomeAssistantError(
+            "Remote control failed. Check the mower and its connection."
+        ) from err
+
+
 async def async_setup_services(hass: HomeAssistant) -> None:
     """Register domain services once."""
     domain_data = hass.data.setdefault(DOMAIN, {})
@@ -283,16 +309,18 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     async def async_handle_remote_control_step(call: ServiceCall) -> None:
         coordinator = _coordinator_from_call(hass, call)
         _guard_remote_control_step(coordinator)
-        await coordinator.client.async_remote_control_move_step(
-            rotation=call.data[ATTR_ROTATION],
-            velocity=call.data[ATTR_VELOCITY],
-            prompt=call.data[ATTR_PROMPT],
-        )
+        with _remote_control_errors():
+            await coordinator.client.async_remote_control_move_step(
+                rotation=call.data[ATTR_ROTATION],
+                velocity=call.data[ATTR_VELOCITY],
+                prompt=call.data[ATTR_PROMPT],
+            )
         await coordinator.async_request_refresh()
 
     async def async_handle_remote_control_stop(call: ServiceCall) -> None:
         coordinator = _coordinator_from_call(hass, call)
-        await coordinator.client.async_remote_control_stop()
+        with _remote_control_errors():
+            await coordinator.client.async_remote_control_stop()
         await coordinator.async_request_refresh()
 
     async def async_handle_set_schedule_plan_enabled(call: ServiceCall) -> None:

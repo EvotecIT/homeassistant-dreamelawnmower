@@ -640,3 +640,34 @@ def test_remote_control_guard_allows_unknown_battery_level() -> None:
             )
         )
     )
+
+@pytest.mark.parametrize("service", ["remote_control_step", "remote_control_stop"])
+def test_remote_timeout_reports_unconfirmed_delivery_once(monkeypatch, service):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from custom_components.dreame_lawn_mower import services
+    from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import exceptions
+
+    async def timeout(**kwargs):
+        cause = exceptions.DreameLawnMowerCloudAPIError(80001)
+        raise exceptions.DreameLawnMowerConnectionError("failed") from cause
+
+    command = AsyncMock(side_effect=timeout)
+    coordinator = _coordinator(_snapshot(activity="idle", state="idle"))
+    coordinator.client = SimpleNamespace(
+        async_remote_control_move_step=command,
+        async_remote_control_stop=command,
+    )
+    monkeypatch.setattr(services, "_coordinator_from_call", lambda *_: coordinator)
+    handlers = {}
+
+    def register(domain, name, handler, **kwargs):
+        handlers[name] = handler
+
+    hass = SimpleNamespace(data={}, services=SimpleNamespace(async_register=register))
+    asyncio.run(services.async_setup_services(hass))
+    call = SimpleNamespace(data={"rotation": 0, "velocity": 100, "prompt": False})
+    with pytest.raises(HomeAssistantError, match="80001.*unconfirmed"):
+        asyncio.run(handlers[service](call))
+    command.assert_awaited_once()
