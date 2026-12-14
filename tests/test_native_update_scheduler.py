@@ -295,11 +295,13 @@ def test_completion_timeout_preserves_polling_or_close(
     asyncio.run(scenario())
 
 
-def test_connected_silent_mower_polls_and_yields_to_newer_push(monkeypatch):
+@pytest.mark.parametrize("queued_reconnect", [False, True])
+def test_connected_silent_mower_polls_and_yields_to_mqtt(monkeypatch, queued_reconnect):
     import time
     from types import SimpleNamespace
 
     from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
+        client_mqtt_messages,
         client_refresh,
         device_state,
     )
@@ -312,7 +314,12 @@ def test_connected_silent_mower_polls_and_yields_to_newer_push(monkeypatch):
         if request.path == strings[17]:
             return web.json_response(login_response(strings))
         calls.append((await request.json())["data"])
-        if len(calls) == 2:
+        if len(calls) == 2 and queued_reconnect:
+            owner = client_mqtt_messages.NativeMqttMessages(client, device)
+            device._native_drive_telemetry_pending = owner.drive_telemetry_pending
+            monkeypatch.setattr(owner, "_dispatch", queued.append)
+            owner.request_connected()
+        elif len(calls) == 2:
             device._message_callback(
                 {
                     "method": "properties_changed",
@@ -324,7 +331,11 @@ def test_connected_silent_mower_polls_and_yields_to_newer_push(monkeypatch):
                 "code": 0,
                 "data": {
                     "result": [
-                        {"did": str(battery.value), "code": 0, "value": 55},
+                        {
+                            "did": str(battery.value),
+                            "code": 0,
+                            "value": 55 if len(calls) == 1 else 30,
+                        },
                         {"did": str(state.value), "code": 0, "value": 1},
                         {
                             "did": "100001", "siid": 1, "piid": 1, "code": 0,
@@ -339,10 +350,12 @@ def test_connected_silent_mower_polls_and_yields_to_newer_push(monkeypatch):
         )
 
     async def scenario():
-        nonlocal device, battery, now
+        nonlocal device, battery, now, client
         async with server(monkeypatch, handler), ClientSession() as session:
             client = client_for(session)
             device, battery = configure_device(monkeypatch, client)
+            if not queued_reconnect:
+                device.data.pop(battery.value)
             device.data[state.value] = 8
             monkeypatch.setattr(
                 DreameMowerDevice, "device_connected", property(lambda _: True)
@@ -372,7 +385,12 @@ def test_connected_silent_mower_polls_and_yields_to_newer_push(monkeypatch):
                 assert len(calls) == 1
                 now += 65
                 await client._async_update_device()
-                assert len(calls) == 2 and device.data[battery.value] == 44
+                assert len(calls) == 2
+                if queued_reconnect:
+                    assert len(queued) == 1
+                    assert device.data[battery.value] == 55
+                    return
+                assert device.data[battery.value] == 44
                 now += 55
                 device._message_callback({
                     "method": "properties_changed",
@@ -384,6 +402,7 @@ def test_connected_silent_mower_polls_and_yields_to_newer_push(monkeypatch):
             finally:
                 await client.async_close()
 
-    device = battery = None
+    queued = []
+    client = device = battery = None
     state = DreameMowerProperty.STATE
     asyncio.run(scenario())

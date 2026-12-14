@@ -201,7 +201,9 @@ async def async_update_device(
                         properties,
                         device.property_mapping,
                         device.data,
-                        ready=device._ready,
+                        # Startup can succeed with partial data. Probe the entire
+                        # fallback set even if a property has never been cached.
+                        ready=device._ready and poll_generation is None,
                         require_fresh_state=force_request_properties
                         or poll_generation is not None,
                         remote_control_read=remote_read is not None,
@@ -235,8 +237,12 @@ async def async_update_device(
                 ) -> Generator[DevicePlanEffect, Any]:
                     # Discard the whole fallback sample if newer state arrived
                     # during I/O. Unrelated map traffic should not starve it.
+                    # The receiver marks reconnects and state messages pending
+                    # before the consumer advances the device generation.
+                    pending = current._native_drive_telemetry_pending
                     superseded = poll_generation is not None and (
-                        current._mqtt_generation != poll_generation
+                        (pending is not None and pending())
+                        or current._mqtt_generation != poll_generation
                         or any(current.realtime_properties.get(key) is not entry
                                for key, entry in poll_entries.items())
                     )
