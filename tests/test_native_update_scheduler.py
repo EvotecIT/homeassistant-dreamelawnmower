@@ -293,3 +293,116 @@ def test_completion_timeout_preserves_polling_or_close(
             assert not session.closed
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("queued_reconnect", [False, True])
+def test_connected_silent_mower_polls_and_yields_to_mqtt(monkeypatch, queued_reconnect):
+    import time
+    from types import SimpleNamespace
+
+    from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
+        client_mqtt_messages,
+        client_refresh,
+        device_state,
+    )
+
+    now = time.monotonic()
+    strings = cloud_strings("dreame")
+    calls = []
+
+    async def handler(request):
+        if request.path == strings[17]:
+            return web.json_response(login_response(strings))
+        calls.append((await request.json())["data"])
+        if len(calls) == 2 and queued_reconnect:
+            owner = client_mqtt_messages.NativeMqttMessages(client, device)
+            device._native_drive_telemetry_pending = owner.drive_telemetry_pending
+            monkeypatch.setattr(owner, "_dispatch", queued.append)
+            owner.request_connected()
+        elif len(calls) == 2:
+            device._message_callback(
+                {
+                    "method": "properties_changed",
+                    "params": [{"siid": 3, "piid": 1, "value": 44}],
+                }
+            )
+        return web.json_response(
+            {
+                "code": 0,
+                "data": {
+                    "result": [
+                        {
+                            "did": str(battery.value),
+                            "code": 0,
+                            "value": 55 if len(calls) == 1 else 30,
+                        },
+                        {"did": str(state.value), "code": 0, "value": 1},
+                        {
+                            "did": "100001", "siid": 1, "piid": 1, "code": 0,
+                            "value": [
+                                206, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 50, 177, 255,
+                                0, 0, 128, 200, 186, 0, 128, 206,
+                            ],
+                        },
+                    ]
+                },
+            }
+        )
+
+    async def scenario():
+        nonlocal device, battery, now, client
+        async with server(monkeypatch, handler), ClientSession() as session:
+            client = client_for(session)
+            device, battery = configure_device(monkeypatch, client)
+            if not queued_reconnect:
+                device.data.pop(battery.value)
+            device.data[state.value] = 8
+            monkeypatch.setattr(
+                DreameMowerDevice, "device_connected", property(lambda _: True)
+            )
+            clock = SimpleNamespace(monotonic=lambda: now, time=time.time)
+            monkeypatch.setattr(client_refresh, "time", clock)
+            monkeypatch.setattr(device_state, "time", clock)
+            try:
+                await client._async_update_device()
+                assert not calls
+                now += 65
+                await client._async_update_device()
+                assert len(calls) == 1
+                assert calls[0]["method"] == "get_properties"
+                assert {row["did"] for row in calls[0]["params"]} >= {
+                    "100001",
+                    str(battery.value),
+                    str(state.value),
+                }
+                assert device.data[battery.value] == 55
+                assert device.data[state.value] == 1
+                status = await client.async_get_status_blob(include_cloud=False)
+                assert status is not None and status.mowing_session_active is False
+                assert getattr(device, "_fresh_task_state", None) is None
+                assert device.last_realtime_message is None
+                await client._async_update_device()
+                assert len(calls) == 1
+                now += 65
+                await client._async_update_device()
+                assert len(calls) == 2
+                if queued_reconnect:
+                    assert len(queued) == 1
+                    assert device.data[battery.value] == 55
+                    return
+                assert device.data[battery.value] == 44
+                now += 55
+                device._message_callback({
+                    "method": "properties_changed",
+                    "params": [{"siid": 2, "piid": 1, "value": 8}],
+                })
+                now += 10
+                await client._async_update_device()
+                assert len(calls) == 2 and device.data[state.value] == 8
+            finally:
+                await client.async_close()
+
+    queued = []
+    client = device = battery = None
+    state = DreameMowerProperty.STATE
+    asyncio.run(scenario())

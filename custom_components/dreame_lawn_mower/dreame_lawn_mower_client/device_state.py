@@ -620,6 +620,12 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                     else received_at
                 )
             entry["active_session_started_at"] = active_session_started_at
+        if (
+            key in (MOWER_STATE_PROPERTY_KEY, MOWER_RAW_STATUS_PROPERTY_KEY)
+            and payload.get("code") in (None, 0)
+            and value is not None
+        ):
+            self._last_state_refresh = time.monotonic()
         self.realtime_properties[key] = entry
         switch_changed = is_map_switch_announcement(key, value) and (
             key == "1.50" or changed_at != previous_changed_at

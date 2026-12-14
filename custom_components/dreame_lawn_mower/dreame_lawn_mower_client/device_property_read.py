@@ -423,6 +423,23 @@ def _record_fresh_property_evidence(
         **copy.deepcopy(evidence),
         "received_at": observed_at,
     }
+    _cache_property_heartbeat(device, evidence, observed_at)
+    return observed_at
+
+
+def cache_polled_heartbeat(device: "DreameMowerDevice", results: object) -> None:
+    """Refresh display telemetry without supplying command preflight evidence."""
+    try:
+        evidence = require_fresh_task_properties(results, device.property_mapping)
+    except DeviceUpdateFailedException:
+        # Some firmware only answers the individual state and battery reads.
+        return
+    _cache_property_heartbeat(device, evidence, time.time())
+
+
+def _cache_property_heartbeat(
+    device: "DreameMowerDevice", evidence: "_FreshTaskEvidence", observed_at: float,
+) -> None:
     heartbeat = evidence.get("heartbeat")
     if heartbeat is not None:
         device.realtime_properties[MOWER_RAW_STATUS_PROPERTY_KEY] = {
@@ -431,7 +448,6 @@ def _record_fresh_property_evidence(
             "received_at": observed_at,
             "last_seen": observed_at,
         }
-    return observed_at
 
 
 class _FreshTaskEvidence(TypedDict, total=False):
