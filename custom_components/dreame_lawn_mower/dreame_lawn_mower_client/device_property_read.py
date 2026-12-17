@@ -22,7 +22,11 @@ from .device_types import (
     DreameMowerState,
     DreameMowerStateOld,
 )
-from .exceptions import DeviceUpdateFailedException, VideoStateEvidenceError
+from .exceptions import (
+    DeviceUpdateFailedException,
+    RemoteControlStateEvidenceError,
+    VideoStateEvidenceError,
+)
 from .models import (
     LIDAX_ULTRA_1200_MODEL,
     MIN_REMOTE_CONTROL_BATTERY_LEVEL,
@@ -172,7 +176,7 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
             or self.generation != device._mqtt_generation
             or (device._task_state_changed_at or 0) > self.requested_at
         ):
-            raise DeviceUpdateFailedException(
+            raise RemoteControlStateEvidenceError(
                 "Mower state changed during manual-drive refresh."
             )
 
@@ -187,24 +191,35 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
         battery = property_rows(DreameMowerProperty.BATTERY_LEVEL)
         charging = property_rows(DreameMowerProperty.CHARGING_STATUS)
         heartbeat = _property_rows(results, 1, 1)
-        if (
-            not _successful_row(states)
-            or not _successful_row(errors)
-            or not _lidax_clear_error(errors[0]["value"])
-            or len(heartbeat) > 1
-            or len(battery) > 1
-            or len(charging) > 1
-            or (
-                battery and battery[0].get("code") == 0
-                and not _safe_drive_battery(battery[0].get("value"))
+        if not _successful_row(states):
+            raise RemoteControlStateEvidenceError(
+                "Fresh mower state was missing or ambiguous."
             )
-            or (
-                charging and charging[0].get("code") == 0
-                and charging[0].get("value") != DreameMowerChargingStatus.NOT_CHARGING
+        if not _successful_row(errors):
+            raise RemoteControlStateEvidenceError(
+                "Fresh mower fault status was missing or ambiguous."
             )
+        if not _lidax_clear_error(errors[0]["value"]):
+            raise RemoteControlStateEvidenceError(
+                "Fresh mower fault status did not permit manual drive."
+            )
+        if len(heartbeat) > 1:
+            raise RemoteControlStateEvidenceError(
+                "Fresh mower heartbeat was ambiguous."
+            )
+        if len(battery) > 1 or (
+            battery and battery[0].get("code") == 0
+            and not _safe_drive_battery(battery[0].get("value"))
         ):
-            raise DeviceUpdateFailedException(
-                "Fresh state, fault or battery evidence did not permit manual drive."
+            raise RemoteControlStateEvidenceError(
+                "Fresh mower battery level did not permit manual drive."
+            )
+        if len(charging) > 1 or (
+            charging and charging[0].get("code") == 0
+            and charging[0].get("value") != DreameMowerChargingStatus.NOT_CHARGING
+        ):
+            raise RemoteControlStateEvidenceError(
+                "Fresh mower charging status did not permit manual drive."
             )
         state = states[0]["value"]
         allowed_states = {
@@ -215,7 +230,7 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
         if not device.capability.new_state:
             allowed_states.add(DreameMowerStateOld.REMOTE_CONTROL.value)
         if not isinstance(state, int) or state not in allowed_states:
-            raise DeviceUpdateFailedException(
+            raise RemoteControlStateEvidenceError(
                 "Fresh mower state did not permit manual drive."
             )
         if _successful_row(heartbeat):
@@ -228,7 +243,7 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
                 else None
             )
         if not _safe_drive_heartbeat(outside_value) or self._conflicts(device, state):
-            raise DeviceUpdateFailedException(
+            raise RemoteControlStateEvidenceError(
                 "Fresh mower telemetry did not confirm a safe outside-station state."
             )
         self.state = state
@@ -390,7 +405,7 @@ def apply_device_property_response_plan(
             if remote_read is not None:
                 remote_read.record(device, results)
                 if remote_read._newer_task_telemetry(device):
-                    raise DeviceUpdateFailedException(
+                    raise RemoteControlStateEvidenceError(
                         "Newer mower task telemetry conflicted with manual drive."
                     ) from None
                 received_at = time.time()

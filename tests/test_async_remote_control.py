@@ -24,6 +24,9 @@ from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device_types i
     DreameMowerState,
     DreameMowerStateOld,
 )
+from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.exceptions import (
+    RemoteControlStateEvidenceError,
+)
 
 from .test_async_app_commands import client_for
 from .test_async_cloud_session import (
@@ -251,13 +254,24 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                     assert (command["siid"], command["piid"]) == (4, 15)
                     assert json.loads(command["value"])["spdv"] == velocity
                 else:
+                    error_type: type[DreameLawnMowerConnectionError] = (
+                        RemoteControlStateEvidenceError
+                    )
                     if case in pending_cases:
                         error = "New mower telemetry is pending"
                     elif case in changed_cases:
                         error = "Mower safety evidence changed"
+                    elif case == "missing_error":
+                        error = "Fresh mower fault status was missing or ambiguous"
+                    elif case == "fault":
+                        error = "Fresh mower fault status did not permit manual drive"
+                    elif case == "low_battery_row":
+                        error = "Fresh mower battery level did not permit manual drive"
                     else:
                         error = "Fresh"
-                    with pytest.raises(DreameLawnMowerConnectionError, match=error):
+                        if case == "other_model":
+                            error_type = DreameLawnMowerConnectionError
+                    with pytest.raises(error_type, match=error):
                         await move
                     assert not writes
                     assert not device._remote_control

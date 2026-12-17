@@ -22,6 +22,7 @@ from .exceptions import (
     DeviceException,
     DeviceUpdateFailedException,
     DreameLawnMowerConnectionError,
+    RemoteControlStateEvidenceError,
     VideoStateEvidenceError,
 )
 
@@ -264,7 +265,9 @@ async def async_update_device(
                                 video_read=video_read,
                                 remote_read=remote_read,
                             )
-                        except VideoStateEvidenceError:
+                        except (
+                            RemoteControlStateEvidenceError, VideoStateEvidenceError,
+                        ):
                             raise
                         except Exception as err:
                             raise DeviceUpdateFailedException(err) from None
