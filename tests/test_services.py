@@ -641,19 +641,35 @@ def test_remote_control_guard_allows_unknown_battery_level() -> None:
         )
     )
 
-@pytest.mark.parametrize("service", ["remote_control_step", "remote_control_stop"])
-def test_remote_timeout_reports_unconfirmed_delivery_once(monkeypatch, service):
+@pytest.mark.parametrize(
+    ("service", "failure", "message"),
+    [
+        ("remote_control_step", "timeout", "80001.*unconfirmed"),
+        ("remote_control_stop", "timeout", "80001.*unconfirmed"),
+        ("remote_control_step", "safety", "Fresh mower fault status was missing"),
+        ("remote_control_step", "connection", "^Remote control failed\\."),
+    ],
+)
+def test_remote_control_reports_failure_without_replaying(
+    monkeypatch, service, failure, message,
+):
     import asyncio
     from unittest.mock import AsyncMock
 
     from custom_components.dreame_lawn_mower import services
     from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import exceptions
 
-    async def timeout(**kwargs):
-        cause = exceptions.DreameLawnMowerCloudAPIError(80001)
-        raise exceptions.DreameLawnMowerConnectionError("failed") from cause
+    async def fail(**kwargs):
+        if failure == "timeout":
+            cause = exceptions.DreameLawnMowerCloudAPIError(80001)
+            raise exceptions.DreameLawnMowerConnectionError("failed") from cause
+        if failure == "safety":
+            raise exceptions.RemoteControlStateEvidenceError(
+                "Fresh mower fault status was missing or ambiguous."
+            )
+        raise exceptions.DreameLawnMowerConnectionError("Private transport details")
 
-    command = AsyncMock(side_effect=timeout)
+    command = AsyncMock(side_effect=fail)
     coordinator = _coordinator(_snapshot(activity="idle", state="idle"))
     coordinator.client = SimpleNamespace(
         async_remote_control_move_step=command,
@@ -668,6 +684,7 @@ def test_remote_timeout_reports_unconfirmed_delivery_once(monkeypatch, service):
     hass = SimpleNamespace(data={}, services=SimpleNamespace(async_register=register))
     asyncio.run(services.async_setup_services(hass))
     call = SimpleNamespace(data={"rotation": 0, "velocity": 100, "prompt": False})
-    with pytest.raises(HomeAssistantError, match="80001.*unconfirmed"):
+    with pytest.raises(HomeAssistantError, match=message) as error:
         asyncio.run(handlers[service](call))
+    assert "Private transport details" not in str(error.value)
     command.assert_awaited_once()

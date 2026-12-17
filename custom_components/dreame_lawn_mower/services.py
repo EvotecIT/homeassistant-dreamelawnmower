@@ -23,6 +23,7 @@ from .dreame_lawn_mower_client.client import (
 from .dreame_lawn_mower_client.exceptions import (
     DreameLawnMowerCloudAPIError,
     DreameLawnMowerConnectionError,
+    RemoteControlStateEvidenceError,
 )
 from .dreame_lawn_mower_client.maintenance import normalize_maintenance_item
 from .dreame_lawn_mower_client.mowing_preferences import (
@@ -281,9 +282,11 @@ PLAN_MOWING_PREFERENCE_UPDATE_SCHEMA = vol.Schema(
 
 @contextmanager
 def _remote_control_errors() -> Iterator[None]:
-    """Report uncertain delivery without replaying a movement or stop."""
+    """Report known safety rejections and uncertain remote-control delivery."""
     try:
         yield
+    except RemoteControlStateEvidenceError as err:
+        raise ServiceValidationError(str(err)) from err
     except DreameLawnMowerConnectionError as err:
         cause = err.__cause__
         if isinstance(cause, DreameLawnMowerCloudAPIError):

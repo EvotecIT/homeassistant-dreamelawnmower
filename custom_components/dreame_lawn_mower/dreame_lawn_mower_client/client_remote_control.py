@@ -13,6 +13,7 @@ from .exceptions import (
     DeviceException,
     DreameLawnMowerConnectionError,
     InvalidActionException,
+    RemoteControlStateEvidenceError,
 )
 from .models import LIDAX_ULTRA_1200_MODEL
 
@@ -46,7 +47,7 @@ async def async_remote_control_step(
 
         def require_fresh_evidence(device: DreameMowerDevice) -> None:
             if remote_read is not None and not remote_read.still_safe(device):
-                raise DreameLawnMowerConnectionError(
+                raise RemoteControlStateEvidenceError(
                     "Mower safety evidence changed during manual-drive preparation."
                 )
 
@@ -112,7 +113,7 @@ async def async_remote_control_step(
                 pending = device._native_drive_telemetry_pending
                 if (remote_read is not None
                         and pending is not None and pending()):
-                    raise DreameLawnMowerConnectionError(
+                    raise RemoteControlStateEvidenceError(
                         "New mower telemetry is pending before manual drive."
                     )
                 device._remote_control = True
