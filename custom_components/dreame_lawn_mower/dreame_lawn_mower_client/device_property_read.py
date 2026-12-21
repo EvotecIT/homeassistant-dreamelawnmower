@@ -170,6 +170,53 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
             return entry
         return self.newer_property(device, key)
 
+    @staticmethod
+    def fault_rows(results: object) -> list[dict[str, Any]]:
+        if not isinstance(results, list | tuple):
+            return []
+        return _property_rows(results, 2, 2, did=DreameMowerProperty.ERROR.value)
+
+    def needs_fault_read(self, results: Sequence[Any]) -> bool:
+        """Retry only an omitted or empty successful reading, never a fault."""
+        if not results:
+            return False
+        rows = self.fault_rows(results)
+        return not rows or (
+            len(rows) == 1 and rows[0].get("code") == 0
+            and rows[0].get("value") is None
+        )
+
+    def with_fault_reply(self, results: Sequence[Any], reply: object) -> list[Any]:
+        """Replace an empty row without accepting unrelated telemetry."""
+        self.require_clear_fault(reply)
+        if not isinstance(reply, list | tuple) or len(reply) != 1:
+            raise RemoteControlStateEvidenceError(
+                "Unexpected mower fault response (property 2.2)."
+            )
+        empty = self.fault_rows(results)
+        return [row for row in results if row not in empty] + [reply[0]]
+
+    def require_clear_fault(self, results: object) -> None:
+        errors = self.fault_rows(results)
+        if not _successful_row(errors) or type(errors[0].get("code")) is not int:
+            if not errors:
+                detail = "no reply"
+            elif len(errors) > 1:
+                detail = "duplicate replies"
+            elif type(code := errors[0].get("code")) is not int:
+                detail = "invalid result code"
+            elif code:
+                detail = f"result code {code}"
+            else:
+                detail = "empty value"
+            raise RemoteControlStateEvidenceError(
+                f"Fresh mower fault status was missing or ambiguous (2.2, {detail})."
+            )
+        if not _lidax_clear_error(errors[0]["value"]):
+            raise RemoteControlStateEvidenceError(
+                "Fresh mower fault status did not permit manual drive."
+            )
+
     def record(self, device: "DreameMowerDevice", results: object) -> None:
         if (
             not isinstance(results, list | tuple)
@@ -187,21 +234,12 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
             )
 
         states = property_rows(DreameMowerProperty.STATE)
-        errors = property_rows(DreameMowerProperty.ERROR)
         battery = property_rows(DreameMowerProperty.BATTERY_LEVEL)
         charging = property_rows(DreameMowerProperty.CHARGING_STATUS)
         heartbeat = _property_rows(results, 1, 1)
         if not _successful_row(states):
             raise RemoteControlStateEvidenceError(
                 "Fresh mower state was missing or ambiguous."
-            )
-        if not _successful_row(errors):
-            raise RemoteControlStateEvidenceError(
-                "Fresh mower fault status was missing or ambiguous."
-            )
-        if not _lidax_clear_error(errors[0]["value"]):
-            raise RemoteControlStateEvidenceError(
-                "Fresh mower fault status did not permit manual drive."
             )
         if len(heartbeat) > 1:
             raise RemoteControlStateEvidenceError(
@@ -399,6 +437,9 @@ def apply_device_property_response_plan(
     The driver owns the state lock for each step, releasing it across I/O.
     """
     if require_fresh_state:
+        if remote_read is not None:
+            # Complete task flags do not establish that the mower is fault-free.
+            remote_read.require_clear_fault(results)
         try:
             received_at = _record_fresh_property_evidence(device, results)
         except DeviceUpdateFailedException:

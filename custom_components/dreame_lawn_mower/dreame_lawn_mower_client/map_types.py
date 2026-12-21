@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-import time
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from enum import IntEnum
@@ -843,6 +842,18 @@ class MapImageDimensions:
         )
 
 
+def history_timestamp(date: datetime | None) -> float | None:
+    """Preserve the Unix epoch when Windows cannot convert a naive local date."""
+    if date is None:
+        return None
+    try:
+        return date.timestamp()
+    except OSError:
+        if date == datetime.fromtimestamp(0):
+            return 0.0
+        raise
+
+
 class CleaningHistory:
     def __init__(
         self,
@@ -962,9 +973,9 @@ class RecoveryMapInfo:
 
     def as_dict(self) -> dict[str, str | None]:
         return {
-            "date": time.strftime(
-                "%Y-%m-%d %H:%M", time.localtime(self.date.timestamp())
-            ) if self.date is not None else None,
+            "date": (
+                self.date.strftime("%Y-%m-%d %H:%M") if self.date is not None else None
+            ),
             "map_type": self.map_type.name.replace("_", " ").title(),
             "object_name": self.object_name,
         }

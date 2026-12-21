@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 import logging
-import time
 import json
 import re
 import copy
@@ -68,6 +67,7 @@ from .device_types import (
     ATTR_ACTIVE_CRUISE_POINTS,
 )
 from .map_types import (
+    history_timestamp,
     CleaningHistory,
     CleanupMethod,
     Coordinate,
@@ -916,9 +916,9 @@ class DreameMowerDeviceStatus:
                 for history in self._cleaning_history:
                     if history.date is None:
                         continue
-                    date = time.strftime("%m-%d %H:%M", time.localtime(history.date.timestamp()))
+                    date = history.date.strftime("%m-%d %H:%M")
                     list[date] = {
-                        ATTR_TIMESTAMP: history.date.timestamp(),
+                        ATTR_TIMESTAMP: history_timestamp(history.date),
                         ATTR_CLEANING_TIME: f"{history.cleaning_time} min",
                         ATTR_CLEANED_AREA: f"{history.cleaned_area} m²",
                     }
@@ -953,7 +953,7 @@ class DreameMowerDeviceStatus:
                 for history in self._cruising_history:
                     if history.date is None:
                         continue
-                    date = time.strftime("%m-%d %H:%M", time.localtime(history.date.timestamp()))
+                    date = history.date.strftime("%m-%d %H:%M")
                     list[date] = {
                         ATTR_CRUISING_TIME: f"{history.cleaning_time} min",
                     }

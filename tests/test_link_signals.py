@@ -35,7 +35,7 @@ def heartbeat(length=20, *, wifi=192, cellular=180):
     return raw
 
 
-@pytest.mark.parametrize("length", [20, 22])
+@pytest.mark.parametrize("length", [20, 21, 22])
 def test_signal_readings_do_not_require_new_task_state_semantics(length):
     packet = heartbeat(length)
     blob = decode_mower_status_blob(packet, property_key="1.1")
@@ -132,6 +132,20 @@ def test_wire_readings_reach_snapshot_and_diagnostic_sensor(property_key, encode
 def test_failed_property_result_cannot_republish_old_signal(code, expected):
     signal = link_signals_from_properties({"1.1": {"code": code, "value": heartbeat()}})
     assert signal.wifi_signal_dbm == expected
+
+
+def test_mqtt_heartbeat_without_rpc_code_preserves_lidax_signal():
+    entry = {
+        "value": heartbeat(21, wifi=218, cellular=127),
+        "code": None,
+        "mqtt_received_monotonic": 1.0,
+    }
+    signal = link_signals_from_properties({"1.1": entry})
+    assert signal.wifi_signal_dbm == -38
+    assert signal.cellular_module_installed is False
+    assert signal.cellular_signal_dbm is None
+    entry["code"] = -1
+    assert link_signals_from_properties({"1.1": entry}).wifi_signal_dbm is None
 
 
 def test_cellular_status_creates_entity_before_first_signal_reading():

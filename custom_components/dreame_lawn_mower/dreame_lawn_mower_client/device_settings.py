@@ -56,7 +56,7 @@ def _integer_record(
         return None
     try:
         record = [int(item) for item in values]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if fill_to_length is not None:
         record.extend([fill_value] * max(0, fill_to_length - len(record)))
@@ -65,8 +65,15 @@ def _integer_record(
 
 def decode_charging_settings(config: Mapping[str, Any]) -> dict[str, Any] | None:
     """Decode the six-slot BAT record without changing its threshold fields."""
+    raw = config.get("BAT")
+    if isinstance(raw, Mapping):
+        raw = raw.get("value")
+    if not isinstance(raw, Sequence) or isinstance(raw, str | bytes | bytearray):
+        return None
+    # Some LiDAX firmware leaves extension slots empty. Only the six
+    # documented fields participate in charging decisions.
     record = _integer_record(
-        config.get("BAT"),
+        raw[:BATTERY_SETTING_LENGTH],
         minimum_length=BATTERY_SETTING_LENGTH,
     )
     if record is None:
@@ -79,7 +86,7 @@ def decode_charging_settings(config: Mapping[str, Any]) -> dict[str, Any] | None
         "charging_period_enabled": bool(record[CHARGING_PERIOD_ENABLED_INDEX]),
         "charging_period_start_minutes": record[CHARGING_PERIOD_START_INDEX],
         "charging_period_end_minutes": record[CHARGING_PERIOD_END_INDEX],
-        "battery_settings_raw": record,
+        "battery_settings_raw": record + list(raw[BATTERY_SETTING_LENGTH:]),
     }
 
 

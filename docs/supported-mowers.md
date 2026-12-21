@@ -23,6 +23,7 @@ brand name:
 | MOVA 1000 | `mova.mower.g2405c` | **Recognized** | Model identity, station-brush maintenance code, and mowing-start lifecycle semantics; [MOVA documents dual maps, multi-zone mowing, and manual 2–6 cm cutting-height adjustment](https://www.mova.tech/products/mova-600-robot-lawn-mower); login, controls, maps, and media still need live validation |
 | MOVA LiDAX Ultra 800 | `mova.mower.g2529b` | **Field-reported** | MOVAhome EU login, core state and controls, maps, map selection, and mowing preferences on firmware `4.3.6_0453`; [the LiDAX Ultra family supports app-controlled 3–10 cm cutting height](https://www.mova.tech/products/lidax-ultra-series-robotic-lawn-mower); app-map connector corridors are distinguished from mowing zones |
 | MOVA LiDAX Ultra 1000 | `mova.mower.g2529c` | **Field-reported** | MOVAhome EU and US login, commands, battery, and model-specific cloud property handling; on US firmware `4.3.6_0529`, also maps, live map position, cloud live video, point and edge patrol, and a validated 3D point-cloud export |
+| MOVA LiDAX Ultra 1200 | `mova.mower.g2529d` | **Field-reported** | MOVAhome EU account, mower state and battery readings on firmware `4.3.6_0567`. [Manual driving remains unconfirmed](https://github.com/EvotecIT/homeassistant-dreamelawnmower/issues/338). |
 | MOVA LiDAX Ultra 2000 | `mova.mower.g2529f` | **Field-reported** | MOVAhome US login, core state and commands, maps, and cloud live video on firmware `4.3.6_0453` |
 | MOVA LiDAX Ultra 2000 AWD | `mova.mower.g2584a` | **Field-reported** | MOVAhome US login, realtime state, zone mowing, docking, maps, and cloud live video on firmware `4.3.6_0439` |
 | MOVA VIAX 250 | `mova.mower.g2552`, `mova.mower.g2420a` | **Recognized** | Model identity and shared mower device-code semantics; dual-map and multi-zone capabilities are [documented by MOVA](https://www.mova.tech/products/viax-250-smart-robot-mower), while cutting height is manual-only; login, controls, maps, and media still need owner validation |
@@ -77,7 +78,12 @@ operations behind clear boundaries:
   disabled because its source is no longer trusted; diagnostics use authenticated
   vendor firmware checks and mower-reported OTA state.
 - Manual driving remains a supervised diagnostic action with strict mower-state
-  and battery guards.
+  and battery guards. **Manual Drive Safe** describes the last snapshot.
+  Before moving a MOVA LiDAX Ultra 1200, the integration checks fault
+  property `2.2` again. If the reply omits it or returns an empty value
+  with a success code, the integration requests that property once more.
+  A missing, failed or ambiguous result blocks movement. The integration
+  never retries the movement command.
 
 ## Help Expand Support
 
