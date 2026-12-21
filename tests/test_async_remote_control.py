@@ -43,6 +43,8 @@ from .test_async_cloud_session import (
     "fresh_mqtt",
     "retry_clear", "retry_fault", "retry_newer_fault", "task_flags_missing_error",
     "duplicate_error", "failed_error", "retry_null",
+    "retry_flags_low", "retry_flags_charging", "retry_flags_returning",
+    "retry_flags_docked",
     "stale_mqtt", "fault", "missing_error", "newer_fault",
     "low_battery", "low_battery_row",
     "newer_low_battery", "fault_during_login", "battery_poll_during_login",
@@ -81,7 +83,13 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
         "task_flags_failed_charging_after_clock_shift",
         "queued_task_before_read", "task_flags_queued_task_before_read",
     }
-    task_flags = case.startswith("task_flags")
+    during_retry = {
+        "retry_flags_low": (3, 1, 10),
+        "retry_flags_charging": (3, 2, DreameMowerChargingStatus.CHARGING),
+        "retry_flags_returning": (2, 1, DreameMowerState.RETURNING),
+        "retry_flags_docked": (1, 1, [*heartbeat[:11], 207, *heartbeat[12:]]),
+    }
+    task_flags = case.startswith("task_flags") or case in during_retry
     pending_cases = {"queued_fault_during_login", "handoff_fault_during_login"}
     changed_cases = delayed_updates | {"cached_charging", "fault_while_connecting"}
 
@@ -138,6 +146,8 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
             }
             if reads == 2:
                 assert [(r["siid"], r["piid"]) for r in body["params"]] == [(2, 2)]
+                if case in during_retry:
+                    await publish(*during_retry[case])
                 if case == "retry_fault":
                     values[2, 2] = 55
                 if case == "retry_newer_fault":
@@ -148,6 +158,9 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                 reads == 1 and case.startswith("retry_") and case != "retry_null"
             ):
                 del values[2, 2]
+            if case in during_retry:
+                values[3, 1] = 90
+                values[3, 2] = DreameMowerChargingStatus.NOT_CHARGING
             if case == "fresh_not_charging":
                 values[3, 2] = DreameMowerChargingStatus.NOT_CHARGING
             if case == "low_battery_row":
@@ -305,6 +318,7 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                 assert reads == (0 if case == "stop" else 1 + int(retry))
                 assert bool(getattr(device, "_fresh_task_state", None)) == (
                     task_flags and case != "task_flags_missing_error"
+                    and case not in during_retry
                 )
             finally:
                 for enqueue in deferred:

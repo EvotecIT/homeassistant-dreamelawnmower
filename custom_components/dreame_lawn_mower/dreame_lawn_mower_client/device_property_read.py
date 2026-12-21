@@ -182,7 +182,8 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
             return False
         rows = self.fault_rows(results)
         return not rows or (
-            len(rows) == 1 and rows[0].get("code") == 0
+            len(rows) == 1 and type(rows[0].get("code")) is int
+            and rows[0].get("code") == 0
             and rows[0].get("value") is None
         )
 
@@ -215,6 +216,26 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
         if not _lidax_clear_error(errors[0]["value"]):
             raise RemoteControlStateEvidenceError(
                 "Fresh mower fault status did not permit manual drive."
+            )
+
+    def validate_response(self, device: "DreameMowerDevice", results: object) -> None:
+        """Check newer pushes before the batch can overwrite them in either cache."""
+        self.require_clear_fault(results)
+        states = _property_rows(
+            results, 2, 1, did=DreameMowerProperty.STATE.value,
+        ) if isinstance(results, list | tuple) else []
+        if not _successful_row(states) or type(states[0]["value"]) is not int:
+            raise RemoteControlStateEvidenceError(
+                "Fresh mower state was missing or ambiguous."
+            )
+        if (
+            self.generation != device._mqtt_generation
+            or (device._task_state_changed_at or 0) > self.requested_at
+            or self._newer_task_telemetry(device)
+            or self._conflicts(device, states[0]["value"])
+        ):
+            raise RemoteControlStateEvidenceError(
+                "Fresh mower telemetry conflicted with manual drive."
             )
 
     def record(self, device: "DreameMowerDevice", results: object) -> None:
@@ -439,7 +460,7 @@ def apply_device_property_response_plan(
     if require_fresh_state:
         if remote_read is not None:
             # Complete task flags do not establish that the mower is fault-free.
-            remote_read.require_clear_fault(results)
+            remote_read.validate_response(device, results)
         try:
             received_at = _record_fresh_property_evidence(device, results)
         except DeviceUpdateFailedException:
