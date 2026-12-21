@@ -14,6 +14,7 @@ from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
     DreameLawnMowerClient,
     DreameLawnMowerDescriptor,
     client_mqtt_messages,
+    client_remote_control,
 )
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device import (
     DreameMowerDevice,
@@ -40,7 +41,8 @@ from .test_async_cloud_session import (
 
 @pytest.mark.parametrize("case", [
     "paused", "repeat", "legacy_repeat", "unsupported_optional_properties",
-    "fresh_mqtt", "preflight", "preflight_missing_error", "preflight_navigation",
+    "preflight_live_poll", "fresh_mqtt",
+    "preflight", "preflight_missing_error", "preflight_navigation",
     "retry_clear", "retry_fault", "retry_newer_fault", "task_flags_missing_error",
     "duplicate_error", "failed_error", "retry_null",
     "retry_flags_low", "retry_flags_charging", "retry_flags_returning",
@@ -294,6 +296,20 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                     callback = (lambda _: pytest.fail("Consumed pending callback"), 1)
                     device._pending_property_callbacks = [callback]
                     before = device.data.copy()
+                    if case == "preflight_live_poll":
+                        update = client_remote_control.async_update_device
+
+                        async def poll_after_projection(*args, **kwargs):
+                            projected = await update(*args, **kwargs)
+                            with device._state_lock:
+                                device.data[DreameMowerProperty.BATTERY_LEVEL.value] = 5
+                            return projected
+
+                        monkeypatch.setattr(
+                            client_remote_control, "async_update_device",
+                            poll_after_projection,
+                        )
+                        before[DreameMowerProperty.BATTERY_LEVEL.value] = 5
                     report = await client.async_remote_control_preflight()
                     assert device._pending_property_callbacks == [callback]
                     assert device.data == before
@@ -304,6 +320,10 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                     if case == "preflight_navigation":
                         assert report["preflight"] == "blocked"
                         assert device.status.go_to_zone.stop
+                        assert reads == 1
+                    elif case == "preflight_live_poll":
+                        assert report["preflight"] == "blocked"
+                        assert "telemetry changed" in report["reason"]
                         assert reads == 1
                     elif case == "preflight":
                         assert report["preflight"] == "passed"

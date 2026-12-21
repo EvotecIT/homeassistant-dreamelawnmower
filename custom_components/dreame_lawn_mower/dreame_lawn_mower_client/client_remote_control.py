@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from .client_refresh import _run_state_worker, async_update_device
 from .client_rpc import async_device_rpc
 from .client_state_reads import read_locked_device_state
-from .device_property_read import LidaxRemoteControlRead
+from .device_property_read import DRIVE_SAFETY_PROPERTIES, LidaxRemoteControlRead
 from .device_types import DreameMowerProperty
 from .exceptions import (
     DeviceException,
@@ -24,6 +24,18 @@ if TYPE_CHECKING:
     from .client import DreameLawnMowerClient
     from .cloud_session import DreameCloudSession
     from .device import DreameMowerDevice
+
+
+def _live_drive_state(device: DreameMowerDevice) -> tuple[object, ...]:
+    """Capture live inputs separately from the isolated cloud projection."""
+    return (
+        device._mqtt_generation,
+        device._task_state_changed_at,
+        *(
+            copy.deepcopy(device.data.get(prop.value))
+            for prop in DRIVE_SAFETY_PROPERTIES
+        ),
+    )
 
 
 async def async_remote_control_step(
@@ -46,6 +58,14 @@ async def async_remote_control_step(
         refreshed_device = None
         remote_read = None
         live = client._device
+        baseline = None
+        if check_only and live is not None:
+            if not live._state_lock.acquire(blocking=False):
+                raise RemoteControlStateEvidenceError("Mower state is updating.")
+            try:
+                baseline = _live_drive_state(live)
+            finally:
+                live._state_lock.release()
         if checking:
             if client._descriptor.model == LIDAX_ULTRA_1200_MODEL:
                 remote_read = LidaxRemoteControlRead()
@@ -141,20 +161,26 @@ async def async_remote_control_step(
             if refreshed_device is None:
                 raise DreameLawnMowerConnectionError("No current mower state.")
             await prepare_device(refreshed_device)
-            if live is None or (
-                remote_read is not None
-                and (remote_read.generation != live._mqtt_generation
-                     or remote_read._newer_task_telemetry(live)
-                     or remote_read._conflicts(
-                         live, refreshed_device.data.get(
-                             DreameMowerProperty.STATE.value, -1,
-                         )
-                     ))
-            ):
-                raise RemoteControlStateEvidenceError(
-                    "Mower telemetry changed during the safety check."
-                )
-            verify_dispatch(refreshed_device)
+            # A property poll can change live.data without any MQTT message.
+            # Keep the final comparison and verdict atomic with state workers.
+            if live is None or not live._state_lock.acquire(blocking=False):
+                raise RemoteControlStateEvidenceError("Mower state is updating.")
+            try:
+                if baseline != _live_drive_state(live) or (
+                    remote_read is not None
+                    and (remote_read._newer_task_telemetry(live)
+                         or remote_read._conflicts(
+                             live, refreshed_device.data.get(
+                                 DreameMowerProperty.STATE.value, -1,
+                             )
+                         ))
+                ):
+                    raise RemoteControlStateEvidenceError(
+                        "Mower telemetry changed during the safety check."
+                    )
+                verify_dispatch(refreshed_device)
+            finally:
+                live._state_lock.release()
             return report
 
         async def command(device: DreameMowerDevice, cloud: DreameCloudSession,

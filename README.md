@@ -152,8 +152,13 @@ and keep movement and maintenance operations supervised.
 ## Checking manual drive
 
 In **Developer tools → Actions**, run `dreame_lawn_mower.remote_control_preflight`.
-Choose the config entry when you have several mowers. The action checks current
-eligibility without sending a drive command. A pass applies only to that check.
+With one mower, leave **Config entry ID** blank. With several mowers, open
+**Developer tools → Template** and enter `{{ config_entry_id('lawn_mower.garden') }}`.
+Replace `lawn_mower.garden` with the target mower’s entity ID. Copy the rendered
+ID into the action’s **Config entry ID** field (`entry_id`).
+
+The action checks current eligibility without sending a drive command.
+A pass applies only to that check.
 The mower can change state, and every movement runs its own checks.
 
 Downloaded diagnostics include the latest check, its time, fault evidence and
