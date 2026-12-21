@@ -315,7 +315,17 @@ def meaningful_state_update(key: str, code: object, value: object) -> bool:
     if code is not None and (type(code) is not int or code != 0):
         return False
     if key == MOWER_STATE_PROPERTY_KEY:
-        return mower_state_key(value) is not None
+        # Firmware can report state codes outside our display-name catalog.
+        # A valid wire value proves activity, never eligibility for a command.
+        if (
+            isinstance(value, str) and len(value) <= 3
+            and value.isascii() and value.isdigit()
+        ):
+            value = int(value)
+        return (
+            isinstance(value, int) and not isinstance(value, bool)
+            and 0 < value < 255
+        )
     if key != MOWER_RAW_STATUS_PROPERTY_KEY:
         return False
     raw = _normalize_byte_array(value)
