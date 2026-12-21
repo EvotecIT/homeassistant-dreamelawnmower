@@ -11,6 +11,7 @@ from collections.abc import Callable, Generator
 from threading import Lock
 from typing import TYPE_CHECKING, Any
 
+from .app_protocol import meaningful_state_update
 from .client_device_actions import async_run_device_plan
 from .client_state_reads import async_read_device_state
 from .device_action_plan import DevicePlanEffect
@@ -195,8 +196,9 @@ class NativeMqttMessages:
                         owner.received(state=any(
                             (entry := self._device.realtime_properties.get(key, {}))
                             .get("mqtt_received_monotonic") == received_at
-                            and entry.get("code") in (None, 0)
-                            and entry.get("value") is not None
+                            and meaningful_state_update(
+                                key, entry.get("code"), entry.get("value"),
+                            )
                             for key in ("1.1", "2.1")
                         ))
                 except Exception as error:

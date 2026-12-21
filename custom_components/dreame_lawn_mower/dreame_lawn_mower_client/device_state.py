@@ -23,6 +23,7 @@ from .app_protocol import (
     MOWER_STATE_PROPERTY_KEY,
     MOWER_TASK_PROPERTY_KEY,
     MOWER_TIME_PROPERTY_KEY,
+    meaningful_state_update,
     mower_realtime_property_name,
     mower_state_key,
 )
@@ -255,7 +256,7 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                                 matched_property = prop
                                 if prop in self._default_properties:
                                     param["did"] = str(prop.value)
-                                    param["code"] = 0
+                                    param.setdefault("code", 0)
                                     params.append(param)
                                 elif (
                                     prop is DreameMowerProperty.OBJECT_NAME
@@ -620,11 +621,7 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                     else received_at
                 )
             entry["active_session_started_at"] = active_session_started_at
-        if (
-            key in (MOWER_STATE_PROPERTY_KEY, MOWER_RAW_STATUS_PROPERTY_KEY)
-            and payload.get("code") in (None, 0)
-            and value is not None
-        ):
+        if meaningful_state_update(key, payload.get("code"), value):
             self._last_state_refresh = time.monotonic()
         self.realtime_properties[key] = entry
         switch_changed = is_map_switch_announcement(key, value) and (

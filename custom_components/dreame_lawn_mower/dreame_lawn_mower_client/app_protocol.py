@@ -310,6 +310,21 @@ _A3_IDLE_HEARTBEAT_SUBSTATE: Final[int] = 0xFF
 _A3_IDLE_HEARTBEAT_DOCKING_STATE: Final[int] = 0
 
 
+def meaningful_state_update(key: str, code: object, value: object) -> bool:
+    """Only accepted mower states or structurally valid heartbeats signal life."""
+    if code is not None and (type(code) is not int or code != 0):
+        return False
+    if key == MOWER_STATE_PROPERTY_KEY:
+        return mower_state_key(value) is not None
+    if key != MOWER_RAW_STATUS_PROPERTY_KEY:
+        return False
+    raw = _normalize_byte_array(value)
+    return bool(
+        raw and len(raw) >= _STANDARD_HEARTBEAT_LENGTH
+        and raw[0] == raw[-1] == 0xCE
+    )
+
+
 def _is_supported_heartbeat_frame(
     raw: Sequence[int],
     *,
