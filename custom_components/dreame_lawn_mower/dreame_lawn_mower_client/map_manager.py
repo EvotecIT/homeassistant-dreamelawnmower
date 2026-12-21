@@ -74,6 +74,7 @@ from .map_renderer_types import (
     Paths,
 )
 from .map_types import (
+    history_timestamp,
     Area,
     CleanupMethod,
     Coordinate,
@@ -1330,7 +1331,7 @@ class DreameMapMowerMapManager:
                     )
                     if map_data is None:
                         return None
-                    map_data.last_updated = recovery.date.timestamp() if recovery.date is not None else None
+                    map_data.last_updated = history_timestamp(recovery.date)
                     map_data.recovery_map_type = recovery.map_type
                     map_data.recovery_map = True
                     recovery.map_data = map_data

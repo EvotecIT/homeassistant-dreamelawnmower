@@ -65,6 +65,7 @@ from .device_types import (
     ATTR_ACTIVE_CRUISE_POINTS,
 )
 from .map_types import (
+    history_timestamp,
     CleaningHistory,
     CleanupMethod,
     Coordinate,
@@ -495,7 +496,7 @@ class _DreameMowerDeviceMapMixin(_DreameMowerDeviceContext):
                     map_data = self._map_manager.get_history_map(item.object_name, item.key)
                     if map_data is None:
                         return None
-                    last_updated = item.date.timestamp() if item.date is not None else None
+                    last_updated = history_timestamp(item.date)
                     map_data.last_updated = last_updated
                     map_data.completed = item.completed
                     map_data.neglected_segments = item.neglected_segments

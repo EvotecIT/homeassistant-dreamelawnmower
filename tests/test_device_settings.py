@@ -143,6 +143,17 @@ def test_malformed_do_not_disturb_record_is_not_reported(value: object) -> None:
     assert "dnd_settings_available" not in settings
 
 
+def test_charging_period_ignores_empty_extension_but_requires_known_slots():
+    raw = [15, 95, 1, 0, 1080, 480, 1, 100, "", 0, 0]
+    settings = device_settings.decode_charging_settings({"BAT": {"value": raw}})
+    assert settings is not None
+    assert settings["charging_period_start_minutes"] == 1080
+    assert settings["charging_period_end_minutes"] == 480
+    assert settings["battery_settings_raw"] == raw
+    raw[4] = ""
+    assert device_settings.decode_charging_settings({"BAT": raw}) is None
+
+
 def test_do_not_disturb_entities_read_and_write_through_coordinator() -> None:
     coordinator = SimpleNamespace(
         data=SimpleNamespace(),

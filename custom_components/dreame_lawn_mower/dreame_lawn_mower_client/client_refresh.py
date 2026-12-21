@@ -240,6 +240,29 @@ async def async_update_device(
                                 deadline=rpc_deadline,
                             )
 
+                        if (
+                            remote_read is not None
+                            and isinstance(results, list | tuple)
+                            and remote_read.needs_fault_read(results)
+                        ):
+                            # Keep the original telemetry window and deadline. Only
+                            # the missing read can be repeated, never the drive command.
+                            ensure_active()
+                            fault = DreameMowerProperty.ERROR
+                            query: dict[str, int | str] = {
+                                "did": str(fault.value),
+                                **device.property_mapping[fault],
+                            }
+                            async with protocol.async_rpc_operation(
+                                deadline=rpc_deadline,
+                            ) as fault_id:
+                                reply = await cloud.async_read_device_properties(
+                                    client._descriptor.did, protocol._host, fault_id,
+                                    [query],
+                                    deadline=rpc_deadline,
+                                )
+                            results = remote_read.with_fault_reply(results, reply)
+
                 from .client_device_actions import async_run_device_plan
 
                 def require_current(current: DreameMowerDevice) -> None:

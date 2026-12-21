@@ -41,6 +41,10 @@ from .test_async_cloud_session import (
 @pytest.mark.parametrize("case", [
     "paused", "repeat", "legacy_repeat", "unsupported_optional_properties",
     "fresh_mqtt",
+    "retry_clear", "retry_fault", "retry_newer_fault", "task_flags_missing_error",
+    "duplicate_error", "failed_error", "retry_null",
+    "retry_flags_low", "retry_flags_charging", "retry_flags_returning",
+    "retry_flags_docked",
     "stale_mqtt", "fault", "missing_error", "newer_fault",
     "low_battery", "low_battery_row",
     "newer_low_battery", "fault_during_login", "battery_poll_during_login",
@@ -57,6 +61,9 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
     strings = cloud_strings("mova")
     heartbeat = [0xCE] + [0] * 19 + [0xCE]
     heartbeat[11:15] = [79, 1, 0xFF, 0x84]
+    if case == "retry_clear":
+        # LiDAX Ultra 1200 outside the station, as reported in #338.
+        heartbeat[11:20] = [98, 1, 255, 132, 0, 252, 218, 127, 0]
     if case == "charging":
         heartbeat[11] += 128
     elif case == "low_battery":
@@ -76,7 +83,13 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
         "task_flags_failed_charging_after_clock_shift",
         "queued_task_before_read", "task_flags_queued_task_before_read",
     }
-    task_flags = case.startswith("task_flags")
+    during_retry = {
+        "retry_flags_low": (3, 1, 10),
+        "retry_flags_charging": (3, 2, DreameMowerChargingStatus.CHARGING),
+        "retry_flags_returning": (2, 1, DreameMowerState.RETURNING),
+        "retry_flags_docked": (1, 1, [*heartbeat[:11], 207, *heartbeat[12:]]),
+    }
+    task_flags = case.startswith("task_flags") or case in during_retry
     pending_cases = {"queued_fault_during_login", "handoff_fault_during_login"}
     changed_cases = delayed_updates | {"cached_charging", "fault_while_connecting"}
 
@@ -124,14 +137,30 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
             reads += 1
             values = {
                 (2, 1): {
+                    "retry_clear": DreameMowerState.IDLE,
                     "repeat": DreameMowerState.REMOTE_CONTROL,
                     "legacy_repeat": DreameMowerStateOld.REMOTE_CONTROL,
                     "returning": DreameMowerState.RETURNING,
                 }.get(case, DreameMowerState.PAUSED),
                 (2, 2): 55 if case == "fault" else -1,
             }
-            if case == "missing_error":
+            if reads == 2:
+                assert [(r["siid"], r["piid"]) for r in body["params"]] == [(2, 2)]
+                if case in during_retry:
+                    await publish(*during_retry[case])
+                if case == "retry_fault":
+                    values[2, 2] = 55
+                if case == "retry_newer_fault":
+                    await publish(2, 2, 55)
+            elif case == "retry_null":
+                values[2, 2] = None
+            if case.endswith("missing_error") or (
+                reads == 1 and case.startswith("retry_") and case != "retry_null"
+            ):
                 del values[2, 2]
+            if case in during_retry:
+                values[3, 1] = 90
+                values[3, 2] = DreameMowerChargingStatus.NOT_CHARGING
             if case == "fresh_not_charging":
                 values[3, 2] = DreameMowerChargingStatus.NOT_CHARGING
             if case == "low_battery_row":
@@ -148,6 +177,12 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                 for row in body["params"]
                 if (key := (row["siid"], row["piid"])) in values
             ]
+            if case in {"duplicate_error", "failed_error"}:
+                error_row = next(r for r in rows if (r["siid"], r["piid"]) == (2, 2))
+                if case == "duplicate_error":
+                    rows.append(error_row.copy())
+                else:
+                    error_row["code"] = -4004
             if case == "fresh_mqtt":
                 await publish(1, 1, heartbeat)
             elif case == "newer_fault":
@@ -247,7 +282,7 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                 if case in {
                     "paused", "repeat", "legacy_repeat", "fresh_mqtt", "stop",
                     "unsupported_optional_properties", "fresh_not_charging",
-                    "task_flags",
+                    "task_flags", "retry_clear", "retry_null",
                 }:
                     assert await move == [{"code": 0}]
                     command, = writes
@@ -261,9 +296,13 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                         error = "New mower telemetry is pending"
                     elif case in changed_cases:
                         error = "Mower safety evidence changed"
-                    elif case == "missing_error":
-                        error = "Fresh mower fault status was missing or ambiguous"
-                    elif case == "fault":
+                    elif case.endswith("missing_error"):
+                        error = "Fresh mower fault status.*no reply"
+                    elif case == "duplicate_error":
+                        error = "Fresh mower fault status.*duplicate replies"
+                    elif case == "failed_error":
+                        error = "Fresh mower fault status.*result code -4004"
+                    elif case in {"fault", "retry_fault"}:
                         error = "Fresh mower fault status did not permit manual drive"
                     elif case == "low_battery_row":
                         error = "Fresh mower battery level did not permit manual drive"
@@ -275,8 +314,12 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                         await move
                     assert not writes
                     assert not device._remote_control
-                assert reads == (0 if case == "stop" else 1)
-                assert bool(getattr(device, "_fresh_task_state", None)) == task_flags
+                retry = case.startswith("retry_") or case.endswith("missing_error")
+                assert reads == (0 if case == "stop" else 1 + int(retry))
+                assert bool(getattr(device, "_fresh_task_state", None)) == (
+                    task_flags and case != "task_flags_missing_error"
+                    and case not in during_retry
+                )
             finally:
                 for enqueue in deferred:
                     enqueue()
