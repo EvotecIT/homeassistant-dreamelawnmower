@@ -40,7 +40,7 @@ from .test_async_cloud_session import (
 
 @pytest.mark.parametrize("case", [
     "paused", "repeat", "legacy_repeat", "unsupported_optional_properties",
-    "fresh_mqtt",
+    "fresh_mqtt", "preflight", "preflight_missing_error", "preflight_navigation",
     "retry_clear", "retry_fault", "retry_newer_fault", "task_flags_missing_error",
     "duplicate_error", "failed_error", "retry_null",
     "retry_flags_low", "retry_flags_charging", "retry_flags_returning",
@@ -89,7 +89,10 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
         "retry_flags_returning": (2, 1, DreameMowerState.RETURNING),
         "retry_flags_docked": (1, 1, [*heartbeat[:11], 207, *heartbeat[12:]]),
     }
-    task_flags = case.startswith("task_flags") or case in during_retry
+    task_flags = (
+        case.startswith("task_flags") or case in during_retry
+        or case == "preflight_navigation"
+    )
     pending_cases = {"queued_fault_during_login", "handoff_fault_during_login"}
     changed_cases = delayed_updates | {"cached_charging", "fault_while_connecting"}
 
@@ -144,6 +147,9 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                 }.get(case, DreameMowerState.PAUSED),
                 (2, 2): 55 if case == "fault" else -1,
             }
+            if case == "preflight_navigation":
+                values[2, 1] = DreameMowerState.ERROR
+                values[2, 2] = 1
             if reads == 2:
                 assert [(r["siid"], r["piid"]) for r in body["params"]] == [(2, 2)]
                 if case in during_retry:
@@ -199,6 +205,8 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                     if (row["siid"], row["piid"]) in {(3, 1), (3, 2)}
                 )
         else:
+            if body["method"] == "action":
+                writes.append(body)
             assert body["method"] == "set_properties"
             writes.extend(body["params"])
             rows = [{"code": 0}]
@@ -215,7 +223,8 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                 **{**OPTIONS, "account_type": "mova"},
                 descriptor=DreameLawnMowerDescriptor(
                     did="42", name="Garden",
-                    model=("mova.mower.g2529c" if case == "other_model"
+                    model=("mova.mower.g2529c" if case in {
+                        "other_model", "preflight_navigation"}
                            else "mova.mower.g2529d"),
                     display_model="LiDAX Ultra", account_type="mova", country="eu",
                 ), session=session,
@@ -275,6 +284,36 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                     await publish(1, 1, heartbeat)
                 elif task_queued_before_read:
                     await publish(4, 7, 5)
+                if case.startswith("preflight"):
+                    if case == "preflight_navigation":
+                        from types import SimpleNamespace
+                        device.data[DreameMowerProperty.ERROR.value] = -1
+                        device.status.go_to_zone = SimpleNamespace(
+                            stop=True, cleaning_mode=None,
+                        )
+                    callback = (lambda _: pytest.fail("Consumed pending callback"), 1)
+                    device._pending_property_callbacks = [callback]
+                    before = device.data.copy()
+                    report = await client.async_remote_control_preflight()
+                    assert device._pending_property_callbacks == [callback]
+                    assert device.data == before
+                    device._pending_property_callbacks = []
+                    assert report == client.last_drive_check
+                    assert report["check_only"] and not report["dispatched"]
+                    assert not writes and not device._remote_control
+                    if case == "preflight_navigation":
+                        assert report["preflight"] == "blocked"
+                        assert device.status.go_to_zone.stop
+                        assert reads == 1
+                    elif case == "preflight":
+                        assert report["preflight"] == "passed"
+                        assert report["fault_evidence"] == "clear"
+                        assert reads == 1
+                    else:
+                        assert report["preflight"] == "blocked"
+                        assert report["blocking_property"] == "2.2"
+                        assert reads == 2
+                    return
                 velocity = 0 if case == "stop" else 100
                 move = client.async_remote_control_move_step(
                     velocity=velocity, prompt=False,

@@ -447,8 +447,11 @@ class DreameMowerDreameHomeCloudProtocol:
             if not self._client_connected:
                 self._client_connected = True
                 _LOGGER.debug("Connected to the device client")
-            client.subscribe(
-                f"/{strings[7]}/{self._did}/{self._uid}/{self._model}/{self._country}/")
+            topic = f"/{strings[7]}/{self._did}/{self._uid}/{self._model}/{self._country}/"
+            if self._native_mqtt_connection is not None:
+                self._native_mqtt_connection.subscribe(client, topic)
+            else:
+                client.subscribe(topic)
             if self._connected_callback:
                 try:
                     self._connected_callback()

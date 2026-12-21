@@ -9,6 +9,9 @@
     "notification_status_code": "Код состояния: `{code}`"
   },
   "config": {
+    "create_entry": {
+      "default": "Косилкой можно управлять в Home Assistant. Для карт и истории [установите Lawn Mower Card]({card}) и [добавьте панель для каждой косилки]({guide})."
+    },
     "step": {
       "user": {
         "title": "Подключение газонокосилки Dreame",
@@ -382,6 +385,10 @@
     "plan_zone_mowing_preference_update": {
       "name": "Подготовить изменение настроек кошения зоны",
       "description": "Build or send a guarded mowing preference update for the selected map on the mower entity. Zone-scoped settings use the current Home Assistant map/zone selection scope unless zone_id is provided explicitly. Map-level preference_mode updates can be planned without any zone selection. By default this is a dry run that only stores the candidate PRE/PREP request in the last preference write diagnostic sensor. Sending the request requires execute and confirm_preference_write to both be true."
+    },
+    "remote_control_preflight": {
+      "name": "Проверить ручное управление",
+      "description": "Проверяет условия ручного управления без движения косилки. Проверка повторяется перед каждым движением."
     },
     "remote_control_step": {
       "name": "Выполнить шаг дистанционного управления",

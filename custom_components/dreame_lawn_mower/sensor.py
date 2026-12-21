@@ -173,6 +173,7 @@ from .sensor_map_entities import (  # noqa: F401
     DreameLawnMowerSelectedZoneObstacleClassSensor,
     DreameLawnMowerSelectedZoneObstacleDistanceSensor,
     DreameLawnMowerSelectedZoneObstacleHeightSensor,
+    _MapSensor,
 )
 from .sensor_operations import (  # noqa: F401
     DreameLawnMowerLastMaintenanceResetSensor,

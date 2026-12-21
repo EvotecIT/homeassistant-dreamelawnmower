@@ -559,6 +559,7 @@ class DreameLawnMowerClient(
         self._async_cloud: _DreameCloudSession | None = None
         self._cloud_read_tasks: set[asyncio.Task[Any]] = set()
         self._native_updates: _NativeDeviceUpdates | None = None
+        self.last_drive_check: dict[str, Any] | None = None
         self._native_mqtt_connection: _NativeMqttConnection | None = None
         self._device: Any | None = None
         self._device_ownership_lock = _threading.Lock()
@@ -1687,6 +1688,16 @@ class DreameLawnMowerClient(
         return await async_read_device_state(
             self, self._remote_control_support_from_device, refresh=refresh,
         )
+
+    @_serialized_task_control
+    async def async_remote_control_preflight(self) -> dict[str, Any]:
+        """Run movement checks without constructing or sending a command."""
+        from .client_remote_control import async_remote_control_step
+
+        result: dict[str, Any] = await async_remote_control_step(
+            self, 0, 0, False, check_only=True,
+        )
+        return result
 
     @_serialized_task_control
     async def async_remote_control_move_step(

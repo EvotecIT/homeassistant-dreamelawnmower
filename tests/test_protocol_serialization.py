@@ -28,6 +28,7 @@ from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
         (True, False, False, False),
         (True, True, False, False),
         (True, True, True, False),
+        (True, False, True, False),
         (True, False, True, True),
     ],
 )
@@ -39,11 +40,16 @@ def test_real_mqtt_connections_release_network_threads_on_shutdown(
     monkeypatch,
 ) -> None:
     """Repeated owned connections close on the wire and release Paho threads."""
+    silent_state = managed and not reconnect and not silent_first
+    if silent_state:
+        monkeypatch.setattr(client_mqtt_connection, "MQTT_ACK_SECONDS", 0.5)
+        monkeypatch.setattr(client_mqtt_connection, "MQTT_SILENCE_SECONDS", 0.8)
+        monkeypatch.setattr(client_mqtt_connection, "MQTT_RECOVERY_SECONDS", 0.6)
     if silent_first:
         monkeypatch.setattr(
             "custom_components.dreame_lawn_mower.dreame_lawn_mower_client."
             "client_mqtt_connection.MQTT_CONNECT_TIMEOUT",
-            0.2,
+            0.8,
         )
 
     async def scenario() -> None:
@@ -90,11 +96,16 @@ def test_real_mqtt_connections_release_network_threads_on_shutdown(
                         if acknowledged_connection:
                             disconnected.put_nowait(None)
                         return
-            except asyncio.IncompleteReadError:
+            except (asyncio.IncompleteReadError, ConnectionResetError):
                 pass
             finally:
                 writer.close()
-                await writer.wait_closed()
+                try:
+                    await writer.wait_closed()
+                except ConnectionResetError:
+                    # Windows can reset the intentionally unacknowledged socket.
+                    if acknowledged_connection:
+                        raise
                 handlers.discard(task)
 
         server = await asyncio.start_server(broker, "127.0.0.1", 0)
@@ -106,10 +117,15 @@ def test_real_mqtt_connections_release_network_threads_on_shutdown(
                 connection_lost = asyncio.Event()
                 client = mqtt.Client()
 
-                def on_connect(mqtt_client, *_, event=connected):
+                owner = (
+                    client_mqtt_connection.NativeMqttConnection(Mock(_closing=False))
+                    if managed
+                    else None
+                )
+                def on_connect(mqtt_client, *_, event=connected, owner=owner):
                     loop.call_soon_threadsafe(event.set)
                     if managed:
-                        mqtt_client.subscribe("test/mower/state")
+                        owner.subscribe(mqtt_client, "test/mower/state")
 
                 client.on_connect = on_connect
                 client.on_subscribe = lambda *_, event=subscribed: (
@@ -124,11 +140,6 @@ def test_real_mqtt_connections_release_network_threads_on_shutdown(
                 cloud._client = client
                 cloud._client_connected = True
                 cloud._client_connecting = True
-                owner = (
-                    client_mqtt_connection.NativeMqttConnection(Mock(_closing=False))
-                    if managed
-                    else None
-                )
                 driver = (
                     mqtt_event_loop.MqttEventLoop(client)
                     if external_loop and not managed
@@ -143,10 +154,29 @@ def test_real_mqtt_connections_release_network_threads_on_shutdown(
                         client.connect_async("127.0.0.1", port)
                         client.loop_start()
                     network_thread = client._thread
-                    await asyncio.wait_for(connected.wait(), 3)
+                    await asyncio.wait_for(connected.wait(), 5)
                     if not managed:
                         client.subscribe("test/mower/state")
                     await asyncio.wait_for(subscribed.wait(), 3)
+                    if silent_state and cycle == 0:
+                        assert owner.diagnostics()["subscription"] == "acknowledged"
+                        subscribed.clear()
+                        owner.received(state=False)
+                        await asyncio.wait_for(subscribed.wait(), 2)
+                        assert owner.diagnostics()["resubscriptions"] == 1
+                        assert owner.diagnostics()["reconnects"] == 0
+                        connected.clear()
+                        subscribed.clear()
+                        await asyncio.wait_for(disconnected.get(), 2)
+                        await asyncio.wait_for(connected.wait(), 3)
+                        await asyncio.wait_for(subscribed.wait(), 2)
+                        status = owner.diagnostics()
+                        assert status["last_recovery_reason"] == (
+                            "silent_after_resubscribe"
+                        )
+                        assert status["reconnects"] == 1
+                        assert status["last_message_at"] and not status["last_state_at"]
+                        assert "test/mower" not in str(status)
                     if reconnect and cycle == 0:
                         await asyncio.wait_for(connection_lost.wait(), 3)
                         connected.clear()

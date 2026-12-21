@@ -36,47 +36,40 @@ DND_START_INDEX = 1
 DND_END_INDEX = 2
 
 
-def _integer_record(
-    value: Any,
-    *,
-    minimum_length: int,
-    fill_to_length: int | None = None,
-    fill_value: int = 0,
-) -> list[int] | None:
-    """Return a validated integer setting record."""
+def _integer(value: object) -> int:
+    """Reject boolean and fractional coercion in numeric firmware fields."""
+    if type(value) is int:
+        return value
+    if isinstance(value, str) and value.strip().lstrip("-").isdecimal():
+        return int(value)
+    raise ValueError("Expected an integer setting.")
+
+
+def _record(value: Any, required: int) -> list[Any] | None:
+    """Normalize documented fields only. Preserve unowned extension slots."""
     if isinstance(value, Mapping):
         value = value.get("value")
-    if not isinstance(value, Sequence) or isinstance(
-        value,
-        str | bytes | bytearray,
-    ):
-        return None
-    values = list(value)
-    if len(values) < minimum_length:
+    if not isinstance(value, list | tuple) or len(value) < required:
         return None
     try:
-        record = [int(item) for item in values]
-    except (TypeError, ValueError, OverflowError):
+        return [_integer(item) for item in value[:required]] + list(value[required:])
+    except ValueError:
         return None
-    if fill_to_length is not None:
-        record.extend([fill_value] * max(0, fill_to_length - len(record)))
-    return record
+
+
+def _flag(value: Any) -> bool:
+    return type(value) is int and value in (0, 1)
 
 
 def decode_charging_settings(config: Mapping[str, Any]) -> dict[str, Any] | None:
     """Decode the six-slot BAT record without changing its threshold fields."""
-    raw = config.get("BAT")
-    if isinstance(raw, Mapping):
-        raw = raw.get("value")
-    if not isinstance(raw, Sequence) or isinstance(raw, str | bytes | bytearray):
-        return None
-    # Some LiDAX firmware leaves extension slots empty. Only the six
-    # documented fields participate in charging decisions.
-    record = _integer_record(
-        raw[:BATTERY_SETTING_LENGTH],
-        minimum_length=BATTERY_SETTING_LENGTH,
-    )
-    if record is None:
+    record = _record(config.get("BAT"), BATTERY_SETTING_LENGTH)
+    if (
+        record is None
+        or not all(0 <= v <= 100 for v in record[:2])
+        or not all(_flag(v) for v in record[2:4])
+        or not all(0 <= v < MINUTES_PER_DAY for v in record[4:6])
+    ):
         return None
     return {
         "charging_settings_available": True,
@@ -86,20 +79,24 @@ def decode_charging_settings(config: Mapping[str, Any]) -> dict[str, Any] | None
         "charging_period_enabled": bool(record[CHARGING_PERIOD_ENABLED_INDEX]),
         "charging_period_start_minutes": record[CHARGING_PERIOD_START_INDEX],
         "charging_period_end_minutes": record[CHARGING_PERIOD_END_INDEX],
-        "battery_settings_raw": record + list(raw[BATTERY_SETTING_LENGTH:]),
+        "battery_settings_raw": record,
     }
 
 
 def decode_rain_settings(config: Mapping[str, Any]) -> dict[str, Any] | None:
     """Decode WRP, filling only the sensitivity omitted by older firmware."""
-    record = _integer_record(
-        config.get("WRP"),
-        minimum_length=RAIN_SETTING_MINIMUM_LENGTH,
-        fill_to_length=RAIN_SETTING_LENGTH,
-        fill_value=RAIN_SETTING_DEFAULT_SENSITIVITY,
-    )
-    if record is None:
+    record = _record(config.get("WRP"), RAIN_SETTING_MINIMUM_LENGTH)
+    if record is None or not _flag(record[0]) or not 0 <= record[1] <= 24:
         return None
+    if len(record) < RAIN_SETTING_LENGTH:
+        record.append(RAIN_SETTING_DEFAULT_SENSITIVITY)
+    else:
+        try:
+            record[RAIN_SETTING_SENSITIVITY_INDEX] = _integer(
+                record[RAIN_SETTING_SENSITIVITY_INDEX]
+            )
+        except ValueError:
+            return None
     return {
         "rain_settings_available": True,
         "rain_protection_enabled": bool(record[RAIN_SETTING_ENABLED_INDEX]),
@@ -113,12 +110,16 @@ def decode_anti_theft_settings(
     config: Mapping[str, Any],
 ) -> dict[str, Any] | None:
     """Decode the ATA flags reported by the mower without inventing fields."""
-    record = _integer_record(
-        config.get("ATA"),
-        minimum_length=ANTI_THEFT_SETTING_MINIMUM_LENGTH,
-    )
-    if record is None:
+    record = _record(config.get("ATA"), ANTI_THEFT_SETTING_MINIMUM_LENGTH)
+    if record is None or not all(_flag(v) for v in record[:3]):
         return None
+    if len(record) > ANTI_THEFT_PIN_CHECK_INDEX:
+        try:
+            record[ANTI_THEFT_PIN_CHECK_INDEX] = _integer(
+                record[ANTI_THEFT_PIN_CHECK_INDEX]
+            )
+        except ValueError:
+            pass  # An empty optional slot does not advertise PIN control.
     supported_settings = [
         "lift_alarm_enabled",
         "off_map_alarm_enabled",
@@ -132,7 +133,9 @@ def decode_anti_theft_settings(
         "real_time_location_enabled": bool(record[ANTI_THEFT_REAL_TIME_LOCATION_INDEX]),
         "anti_theft_settings_raw": record,
     }
-    if len(record) > ANTI_THEFT_PIN_CHECK_INDEX:
+    if len(record) > ANTI_THEFT_PIN_CHECK_INDEX and _flag(
+        record[ANTI_THEFT_PIN_CHECK_INDEX]
+    ):
         supported_settings.append("pin_check_before_power_off_enabled")
         result["pin_check_before_power_off_enabled"] = bool(
             record[ANTI_THEFT_PIN_CHECK_INDEX]
@@ -144,8 +147,8 @@ def decode_do_not_disturb_settings(
     config: Mapping[str, Any],
 ) -> dict[str, Any] | None:
     """Decode the DND window (enabled, start, end in minutes since midnight)."""
-    record = _integer_record(config.get("DND"), minimum_length=DND_SETTING_LENGTH)
-    if record is None:
+    record = _record(config.get("DND"), DND_SETTING_LENGTH)
+    if record is None or not _flag(record[DND_ENABLED_INDEX]):
         return None
     start = record[DND_START_INDEX]
     end = record[DND_END_INDEX]
@@ -177,7 +180,12 @@ def decode_device_settings(config: Mapping[str, Any]) -> dict[str, Any]:
         result.update(do_not_disturb)
     if "WRF" in config:
         try:
-            result["weather_switch_enabled"] = bool(int(config["WRF"]))
+            raw_weather = config["WRF"]
+            weather = int(raw_weather) if type(raw_weather) is bool else _integer(
+                raw_weather
+            )
+            if _flag(weather):
+                result["weather_switch_enabled"] = bool(weather)
         except (TypeError, ValueError):
             pass
     return result
@@ -188,7 +196,7 @@ def validate_time_of_day(
 ) -> int:
     """Return minutes since midnight after validating the device range."""
     try:
-        normalized = int(minutes)
+        normalized = _integer(minutes)
     except (TypeError, ValueError) as err:
         raise ValueError(
             f"{setting} {label} must be a number of minutes."
@@ -204,7 +212,7 @@ def validate_time_of_day(
 def validate_rain_delay(delay_hours: int) -> int:
     """Return a whole-hour after-rain delay supported by the mower."""
     try:
-        normalized = int(delay_hours)
+        normalized = _integer(delay_hours)
     except (TypeError, ValueError) as err:
         raise ValueError("After-rain delay must be a number of hours.") from err
     if not RAIN_DELAY_MIN_HOURS <= normalized <= RAIN_DELAY_MAX_HOURS:
@@ -282,12 +290,15 @@ def build_anti_theft_settings_request(
     pin_check_before_power_off_enabled: bool | None = None,
 ) -> dict[str, Any]:
     """Build one full ATA record while preserving unsupported future slots."""
-    record = _integer_record(
-        current_record,
-        minimum_length=ANTI_THEFT_SETTING_MINIMUM_LENGTH,
-    )
-    if record is None:
-        raise ValueError("Anti-theft settings require at least three values.")
+    decoded = decode_anti_theft_settings({"ATA": current_record})
+    if decoded is None:
+        raise ValueError("Anti-theft settings require at least three flags.")
+    record = decoded["anti_theft_settings_raw"]
+    if any(
+        item is not None and type(item) not in (str, int)
+        for item in record[ANTI_THEFT_PIN_CHECK_INDEX:]
+    ):
+        raise ValueError("Cannot preserve an unknown anti-theft setting.")
     changes = (
         (ANTI_THEFT_LIFT_ALARM_INDEX, lift_alarm_enabled),
         (ANTI_THEFT_OFF_MAP_ALARM_INDEX, off_map_alarm_enabled),
@@ -297,7 +308,7 @@ def build_anti_theft_settings_request(
     for index, value in changes:
         if value is None:
             continue
-        if index >= len(record):
+        if index >= len(record) or not _flag(record[index]):
             raise ValueError(
                 "PIN check before power-off is not reported by this mower."
             )

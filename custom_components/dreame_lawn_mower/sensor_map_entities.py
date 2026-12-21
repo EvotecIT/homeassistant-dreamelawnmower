@@ -42,10 +42,16 @@ from .sensor_map_data import (
 )
 
 
-class DreameLawnMowerAppMapObjectCountSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class _MapSensor(DreameLawnMowerEntity, SensorEntity):
+    """Keep live map details available without duplicating them in history."""
+
+    _unrecorded_attributes = frozenset({
+        "captured_at", "app_map_objects", "app_maps", "vector_maps",
+        "current_app_map", "current_vector_map",
+    })
+
+
+class DreameLawnMowerAppMapObjectCountSensor(_MapSensor):
     """Expose cached 3D app-map object metadata."""
 
     _attr_name = "3D Map Object Count"
@@ -72,10 +78,7 @@ class DreameLawnMowerAppMapObjectCountSensor(
         return app_map_object_attributes(self.coordinator.app_map_objects)
 
 
-class DreameLawnMowerAppMapCountSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerAppMapCountSensor(_MapSensor):
     """Expose the number of cached app maps."""
 
     _attr_name = "App Map Count"
@@ -104,10 +107,7 @@ class DreameLawnMowerAppMapCountSensor(
         )
 
 
-class DreameLawnMowerAvailableVectorMapCountSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerAvailableVectorMapCountSensor(_MapSensor):
     """Expose the number of cached vector maps."""
 
     _attr_name = "Available Vector Map Count"
@@ -136,10 +136,7 @@ class DreameLawnMowerAvailableVectorMapCountSensor(
         return vector_map_attributes(self.coordinator.vector_map_details)
 
 
-class DreameLawnMowerCurrentAppMapIndexSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerCurrentAppMapIndexSensor(_MapSensor):
     """Expose the current cached app map index."""
 
     _attr_name = "Current App Map Index"
@@ -171,10 +168,7 @@ class DreameLawnMowerCurrentAppMapIndexSensor(
         )
 
 
-class DreameLawnMowerSelectedMowingActionSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerSelectedMowingActionSensor(_MapSensor):
     """Expose the currently selected mowing action label."""
 
     _attr_name = "Selected Mowing Action"
@@ -200,10 +194,7 @@ class DreameLawnMowerSelectedMowingActionSensor(
         return _selected_run_scope_attributes(self.coordinator)
 
 
-class DreameLawnMowerSelectedMapSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerSelectedMapSensor(_MapSensor):
     """Expose the currently selected app map label."""
 
     _attr_name = "Selected Map"
@@ -233,10 +224,7 @@ class DreameLawnMowerSelectedMapSensor(
         return _selected_run_scope_attributes(self.coordinator)
 
 
-class DreameLawnMowerSelectedMapPreferenceModeSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerSelectedMapPreferenceModeSensor(_MapSensor):
     """Expose the selected/current map preference mode."""
 
     _attr_name = "Selected Map Preference Mode"
@@ -265,10 +253,7 @@ class DreameLawnMowerSelectedMapPreferenceModeSensor(
         return _selected_map_preference_summary(self.coordinator)
 
 
-class DreameLawnMowerSelectedMapPreferenceAreaCountSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerSelectedMapPreferenceAreaCountSensor(_MapSensor):
     """Expose the selected/current map preference area count."""
 
     _attr_name = "Selected Map Preference Area Count"
@@ -297,10 +282,7 @@ class DreameLawnMowerSelectedMapPreferenceAreaCountSensor(
         return _selected_map_preference_summary(self.coordinator)
 
 
-class DreameLawnMowerSelectedMapPreferenceCountSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerSelectedMapPreferenceCountSensor(_MapSensor):
     """Expose the selected/current map decoded preference count."""
 
     _attr_name = "Selected Map Preference Count"
@@ -329,10 +311,7 @@ class DreameLawnMowerSelectedMapPreferenceCountSensor(
         return _selected_map_preference_summary(self.coordinator)
 
 
-class DreameLawnMowerSelectedTargetSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerSelectedTargetSensor(_MapSensor):
     """Expose the currently selected scoped mowing target label."""
 
     _attr_name = "Selected Target"
@@ -358,10 +337,7 @@ class DreameLawnMowerSelectedTargetSensor(
         return _selected_run_scope_attributes(self.coordinator)
 
 
-class DreameLawnMowerSelectedZoneMowingHeightSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerSelectedZoneMowingHeightSensor(_MapSensor):
     """Expose the selected/current zone mowing height."""
 
     _attr_name = "Selected Zone Mowing Height"
@@ -391,10 +367,7 @@ class DreameLawnMowerSelectedZoneMowingHeightSensor(
         return _selected_zone_preference_summary(self.coordinator)
 
 
-class DreameLawnMowerSelectedZoneEfficiencyModeSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerSelectedZoneEfficiencyModeSensor(_MapSensor):
     """Expose the selected/current zone efficiency mode."""
 
     _attr_name = "Selected Zone Efficiency Mode"
@@ -423,10 +396,7 @@ class DreameLawnMowerSelectedZoneEfficiencyModeSensor(
         return _selected_zone_preference_summary(self.coordinator)
 
 
-class DreameLawnMowerSelectedZoneDirectionModeSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerSelectedZoneDirectionModeSensor(_MapSensor):
     """Expose the selected/current zone mowing direction mode."""
 
     _attr_name = "Selected Zone Direction Mode"
@@ -458,10 +428,7 @@ class DreameLawnMowerSelectedZoneDirectionModeSensor(
         return _selected_zone_preference_summary(self.coordinator)
 
 
-class DreameLawnMowerSelectedZoneObstacleAvoidanceSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerSelectedZoneObstacleAvoidanceSensor(_MapSensor):
     """Expose whether obstacle avoidance is enabled for the selected/current zone."""
 
     _attr_name = "Selected Zone Obstacle Avoidance"
@@ -495,10 +462,7 @@ class DreameLawnMowerSelectedZoneObstacleAvoidanceSensor(
         return _selected_zone_preference_summary(self.coordinator)
 
 
-class DreameLawnMowerSelectedZoneObstacleDistanceSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerSelectedZoneObstacleDistanceSensor(_MapSensor):
     """Expose obstacle avoidance distance for the selected/current zone."""
 
     _attr_name = "Selected Zone Obstacle Distance"
@@ -531,10 +495,7 @@ class DreameLawnMowerSelectedZoneObstacleDistanceSensor(
         return _selected_zone_preference_summary(self.coordinator)
 
 
-class DreameLawnMowerSelectedZoneObstacleHeightSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerSelectedZoneObstacleHeightSensor(_MapSensor):
     """Expose obstacle avoidance height for the selected/current zone."""
 
     _attr_name = "Selected Zone Obstacle Height"
@@ -567,10 +528,7 @@ class DreameLawnMowerSelectedZoneObstacleHeightSensor(
         return _selected_zone_preference_summary(self.coordinator)
 
 
-class DreameLawnMowerSelectedZoneObstacleClassSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerSelectedZoneObstacleClassSensor(_MapSensor):
     """Expose the enabled AI obstacle classes for the selected/current zone."""
 
     _attr_name = "Selected Zone Obstacle Classes"
@@ -609,10 +567,7 @@ class DreameLawnMowerSelectedZoneObstacleClassSensor(
         return _selected_zone_preference_summary(self.coordinator)
 
 
-class DreameLawnMowerCurrentVectorMapNameSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerCurrentVectorMapNameSensor(_MapSensor):
     """Expose the current vector-map name."""
 
     _attr_name = "Current Vector Map Name"
@@ -647,10 +602,7 @@ class DreameLawnMowerCurrentVectorMapNameSensor(
         )
 
 
-class DreameLawnMowerCurrentVectorMapIdSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerCurrentVectorMapIdSensor(_MapSensor):
     """Expose the current vector-map id."""
 
     _attr_name = "Current Vector Map ID"
@@ -685,10 +637,7 @@ class DreameLawnMowerCurrentVectorMapIdSensor(
         )
 
 
-class DreameLawnMowerCurrentAppMapAreaSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerCurrentAppMapAreaSensor(_MapSensor):
     """Expose the total area of the current cached app map."""
 
     _attr_name = "Current App Map Area"
@@ -721,10 +670,7 @@ class DreameLawnMowerCurrentAppMapAreaSensor(
         )
 
 
-class DreameLawnMowerCurrentAppMapZoneCountSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerCurrentAppMapZoneCountSensor(_MapSensor):
     """Expose the zone count of the current cached app map."""
 
     _attr_name = "Current App Map Zone Count"
@@ -784,10 +730,7 @@ class DreameLawnMowerCurrentAppMapZoneCountSensor(
         return attributes
 
 
-class DreameLawnMowerCurrentAppMapSpotCountSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerCurrentAppMapSpotCountSensor(_MapSensor):
     """Expose the spot count of the current cached app map."""
 
     _attr_name = "Current App Map Spot Count"
@@ -821,10 +764,7 @@ class DreameLawnMowerCurrentAppMapSpotCountSensor(
         )
 
 
-class DreameLawnMowerCurrentAppMapEdgeCountSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerCurrentAppMapEdgeCountSensor(_MapSensor):
     """Expose the edge contour count of the current vector map."""
 
     _attr_name = "Current App Map Edge Count"
@@ -860,10 +800,7 @@ class DreameLawnMowerCurrentAppMapEdgeCountSensor(
         )
 
 
-class DreameLawnMowerCurrentAppMapTrajectoryPointCountSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerCurrentAppMapTrajectoryPointCountSensor(_MapSensor):
     """Expose the live trajectory point count of the current cached app map."""
 
     _attr_name = "Current App Map Trajectory Point Count"
@@ -897,10 +834,7 @@ class DreameLawnMowerCurrentAppMapTrajectoryPointCountSensor(
         )
 
 
-class DreameLawnMowerCurrentAppMapTrajectoryLengthSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerCurrentAppMapTrajectoryLengthSensor(_MapSensor):
     """Expose the live trajectory length of the current cached app map."""
 
     _attr_name = "Current App Map Trajectory Length"
@@ -935,10 +869,7 @@ class DreameLawnMowerCurrentAppMapTrajectoryLengthSensor(
         )
 
 
-class DreameLawnMowerCurrentAppMapCutRelationCountSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerCurrentAppMapCutRelationCountSensor(_MapSensor):
     """Expose the cut-relation count of the current cached app map."""
 
     _attr_name = "Current App Map Cut Relation Count"
@@ -974,10 +905,7 @@ class DreameLawnMowerCurrentAppMapCutRelationCountSensor(
         )
 
 
-class DreameLawnMowerCurrentAppMapMowPathPointCountSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerCurrentAppMapMowPathPointCountSensor(_MapSensor):
     """Expose the live mow-path point count of the current vector map."""
 
     _attr_name = "Current App Map Mow Path Point Count"
@@ -1014,10 +942,7 @@ class DreameLawnMowerCurrentAppMapMowPathPointCountSensor(
         )
 
 
-class DreameLawnMowerCurrentAppMapMowPathLengthSensor(
-    DreameLawnMowerEntity,
-    SensorEntity,
-):
+class DreameLawnMowerCurrentAppMapMowPathLengthSensor(_MapSensor):
     """Expose the live mow-path length of the current vector map."""
 
     _attr_name = "Current App Map Mow Path Length"

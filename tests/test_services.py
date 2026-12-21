@@ -688,3 +688,36 @@ def test_remote_control_reports_failure_without_replaying(
         asyncio.run(handlers[service](call))
     assert "Private transport details" not in str(error.value)
     command.assert_awaited_once()
+
+
+def test_registered_drive_preflight_never_calls_movement(monkeypatch) -> None:
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from custom_components.dreame_lawn_mower import services
+
+    coordinator = _coordinator(_snapshot(activity="idle", state="idle"))
+    preview = AsyncMock(return_value={"preflight": "passed", "dispatched": False})
+    move = AsyncMock()
+    coordinator.client = SimpleNamespace(
+        async_remote_control_preflight=preview, async_remote_control_move_step=move,
+    )
+    monkeypatch.setattr(services, "_coordinator_from_call", lambda *_: coordinator)
+    handlers = {}
+
+    def register(domain, name, handler, **kwargs):
+        handlers[name] = (handler, kwargs)
+
+    hass = SimpleNamespace(data={}, services=SimpleNamespace(async_register=register))
+    asyncio.run(services.async_setup_services(hass))
+    handler, options = handlers["remote_control_preflight"]
+    assert options["supports_response"] is services.SupportsResponse.ONLY
+    with pytest.raises(vol.Invalid):
+        options["schema"]({"velocity": 100})
+    call = SimpleNamespace(data={})
+    assert asyncio.run(handler(call)) == {"preflight": "passed", "dispatched": False}
+    coordinator.data = _snapshot(activity="mowing", state="mowing")
+    blocked = asyncio.run(handler(call))
+    assert blocked["preflight"] == "blocked" and blocked["dispatched"] is False
+    preview.assert_awaited_once_with()
+    move.assert_not_awaited()

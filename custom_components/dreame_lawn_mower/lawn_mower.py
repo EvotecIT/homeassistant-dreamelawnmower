@@ -302,6 +302,19 @@ class DreameLawnMower(DreameLawnMowerEntity, LawnMowerEntity):
             "observed_mowing_time",
             "observed_mowing_time_details",
             "recent_scheduled_runs",
+            "cloud_update_time",
+            "current_vector_map_mow_path_point_count",
+            "capabilities",
+            "feature_capabilities",
+            "selected_map_preference",
+            "selected_zone_preference",
+            "available_map_indices",
+            "available_map_labels",
+            "available_contour_ids",
+            "available_contour_labels",
+            "available_zone_ids",
+            "available_spot_ids",
+            "available_vector_map_names",
         }
     )
 
@@ -433,6 +446,7 @@ class DreameLawnMower(DreameLawnMowerEntity, LawnMowerEntity):
             "connection_failure_count": (
                 getattr(self.coordinator, "connection_failure_count", 0)
             ),
+            "mower_dashboard_schema": 1,
             "task_history_api_path": task_history_api_path(
                 self.coordinator.entry.entry_id
             ),

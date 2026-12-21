@@ -190,6 +190,15 @@ class NativeMqttMessages:
                         message_plan,
                         require_device=require_device,
                     )
+                    owner = self._protocol._native_mqtt_connection
+                    if owner is not None and self._active():
+                        owner.received(state=any(
+                            (entry := self._device.realtime_properties.get(key, {}))
+                            .get("mqtt_received_monotonic") == received_at
+                            and entry.get("code") in (None, 0)
+                            and entry.get("value") is not None
+                            for key in ("1.1", "2.1")
+                        ))
                 except Exception as error:
                     _LOGGER.warning(
                         "MQTT message application failed (%s)", type(error).__name__
