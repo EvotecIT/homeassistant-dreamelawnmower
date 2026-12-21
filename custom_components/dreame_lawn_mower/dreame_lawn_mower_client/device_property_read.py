@@ -431,6 +431,52 @@ def build_device_property_request(
     return requests
 
 
+def project_drive_state(
+    device: "DreameMowerDevice",
+    results: object,
+    read: LidaxRemoteControlRead | None,
+) -> "DreameMowerDevice":
+    """Evaluate only drive telemetry, never property callbacks or effects."""
+    if not isinstance(results, list | tuple):
+        raise RemoteControlStateEvidenceError("Fresh mower state was unavailable.")
+    from .device_plan_cleanup import _DevicePlanCleanup
+
+    projected = copy.copy(device)
+    projected._plan_cleanup = _DevicePlanCleanup()
+    projected.data = device.data.copy()
+    projected.status = copy.copy(device.status)
+    projected.status._device = projected
+    projected.realtime_properties = device.realtime_properties.copy()
+    if read is not None:
+        read.validate_response(device, results)
+    try:
+        _record_fresh_property_evidence(projected, results)
+    except DeviceUpdateFailedException:
+        if read is None:
+            raise RemoteControlStateEvidenceError(
+                "Fresh mower task state was unavailable."
+            ) from None
+        read.record(device, results)
+        read.task_state_changed_at = device._task_state_changed_at
+    else:
+        if read is not None:
+            read.has_task_evidence = True
+    for prop in DRIVE_SAFETY_PROPERTIES:
+        mapping = device.property_mapping.get(prop)
+        if mapping is None:
+            continue
+        rows = _property_rows(
+            results, mapping["siid"], mapping["piid"], did=prop.value,
+        )
+        if len(rows) > 1:
+            raise RemoteControlStateEvidenceError(
+                "Fresh mower property was ambiguous."
+            )
+        if _successful_row(rows):
+            projected.data[prop.value] = rows[0]["value"]
+    return projected
+
+
 def apply_device_property_response(
     device: "DreameMowerDevice",
     results: object,

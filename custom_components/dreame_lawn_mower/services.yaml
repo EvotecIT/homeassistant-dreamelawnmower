@@ -660,6 +660,16 @@ plan_zone_mowing_preference_update:
       selector:
         boolean: {}
 
+remote_control_preflight:
+  name: Check manual drive
+  description: Check whether manual drive is allowed without moving the mower. Every movement repeats the checks.
+  fields:
+    entry_id:
+      name: Config entry ID
+      description: Required only when multiple Dreame lawn mower entries are loaded.
+      selector:
+        text: {}
+
 remote_control_step:
   name: Remote control step
   description: >-

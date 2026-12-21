@@ -11,6 +11,7 @@ from homeassistant.helpers.http import HomeAssistantView
 
 from .const import DOMAIN
 from .dreame_lawn_mower_client.task_history import finite_number, task_mode, timestamp
+from .dreame_lawn_mower_client.task_insights import task_insights
 from .runtime_data import get_coordinator
 from .task_history_store import TaskHistoryOwner
 
@@ -141,6 +142,11 @@ class TaskHistoryDetailView(HomeAssistantView):
         payload = detail.as_dict()
         payload["stale"] = owner.history.stale
         payload["battery"] = owner.battery_for_task(detail)
+        history = getattr(owner.coordinator, "scheduled_run_history", None)
+        payload["insights"] = task_insights(
+            detail, owner.history.details.values(), owner.battery_for_task,
+            history.recent() if history is not None else (),
+        )
         comparison = owner.observations.battery_comparison(
             detail, owner.history.details.values()
         )

@@ -1,6 +1,9 @@
 {
   "common": {"notification_unknown_fault": "Unbekannter Fehler", "notification_fault_title": "{name}: Mäherfehler", "notification_fault_message": "Der Mäher meldet **{display}**.", "notification_error_code": "Fehlercode: `{code}`", "notification_warning_title": "{name}: Mäherwarnung", "notification_warning_message": "Der Mäher meldet **{display}**.", "notification_status_code": "Statuscode: `{code}`"},
   "config": {
+    "create_entry": {
+      "default": "Der Mäher lässt sich in Home Assistant steuern. Für Karten und Verlauf [Lawn Mower Card installieren]({card}) und [ein Dashboard pro Mäher einrichten]({guide})."
+    },
     "step": {
       "user": {"title": "Dreame-Mähroboter verbinden", "description": "Melde dich mit deinem Dreamehome- oder MOVAhome-Konto an, um Mähroboter zu finden.", "data": {"account_type": "Kontotyp", "username": "Benutzername", "password": "Passwort", "country": "Region"}},
       "device": {"title": "Mähroboter auswählen", "description": "Wähle einen Mähroboter zum Hinzufügen aus. Starte die Einrichtung erneut, um einen weiteren Mähroboter desselben Kontos hinzuzufügen.", "data": {"device": "Gefundener Mähroboter"}},
@@ -237,6 +240,10 @@
     "plan_zone_mowing_preference_update": {
       "name": "Änderung der Mähzoneinstellungen vorbereiten",
       "description": "Build or send a guarded mowing preference update for the selected map on the mower entity. Zone-scoped settings use the current Home Assistant map/zone selection scope unless zone_id is provided explicitly. Map-level preference_mode updates can be planned without any zone selection. By default this is a dry run that only stores the candidate PRE/PREP request in the last preference write diagnostic sensor. Sending the request requires execute and confirm_preference_write to both be true."
+    },
+    "remote_control_preflight": {
+      "name": "Manuelle Steuerung prüfen",
+      "description": "Prüft die manuelle Steuerung ohne Bewegung des Mähers. Vor jeder Bewegung wird erneut geprüft."
     },
     "remote_control_step": {
       "name": "Fernsteuerungsschritt ausführen",

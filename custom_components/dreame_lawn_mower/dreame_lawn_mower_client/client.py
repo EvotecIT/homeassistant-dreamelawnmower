@@ -559,6 +559,8 @@ class DreameLawnMowerClient(
         self._async_cloud: _DreameCloudSession | None = None
         self._cloud_read_tasks: set[asyncio.Task[Any]] = set()
         self._native_updates: _NativeDeviceUpdates | None = None
+        self._drive_preview: asyncio.Task[dict[str, Any]] | None = None
+        self.last_drive_check: dict[str, Any] | None = None
         self._native_mqtt_connection: _NativeMqttConnection | None = None
         self._device: Any | None = None
         self._device_ownership_lock = _threading.Lock()
@@ -1687,6 +1689,36 @@ class DreameLawnMowerClient(
         return await async_read_device_state(
             self, self._remote_control_support_from_device, refresh=refresh,
         )
+
+    async def async_remote_control_preflight(self) -> dict[str, Any]:
+        """Keep the check cancellable before it enters task or RPC admission."""
+        if (self._drive_preview is not None or self._task_control_gate.locked()
+                or self._task_control_admission_gate.locked()):
+            raise DreameLawnMowerConnectionError("Drive check or control in progress.")
+        preview = asyncio.create_task(self._run_drive_preview())
+        self._drive_preview = preview
+        try:
+            return await preview
+        except asyncio.CancelledError:
+            caller = asyncio.current_task()
+            if self._drive_preview is preview or (caller and caller.cancelling()):
+                raise
+            raise DreameLawnMowerConnectionError(
+                "Drive check interrupted by a mower control."
+            ) from None
+        finally:
+            if self._drive_preview is preview:
+                self._drive_preview = None
+
+    @_serialized_task_control
+    async def _run_drive_preview(self) -> dict[str, Any]:
+        """Run movement checks without constructing or sending a command."""
+        from .client_remote_control import async_remote_control_step
+
+        result: dict[str, Any] = await async_remote_control_step(
+            self, 0, 0, False, check_only=True,
+        )
+        return result
 
     @_serialized_task_control
     async def async_remote_control_move_step(

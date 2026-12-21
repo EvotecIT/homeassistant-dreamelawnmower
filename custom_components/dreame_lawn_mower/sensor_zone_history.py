@@ -92,6 +92,8 @@ def current_zone_overview(coordinator: Any) -> list[dict[str, Any]]:
 class DreameLawnMowerLeastRecentlyMowedZoneSensor(DreameLawnMowerEntity, SensorEntity):
     """Prioritize unknown zones, then the oldest confirmed mowing completion."""
 
+    _unrecorded_attributes = frozenset({"zones"})
+
     _attr_translation_key = "least_recently_mowed_zone"
     _attr_icon = "mdi:calendar-clock-outline"
 

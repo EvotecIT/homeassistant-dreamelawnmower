@@ -462,6 +462,19 @@ def test_anti_theft_write_rejects_acknowledged_but_ignored_update() -> None:
         client._sync_set_anti_theft_settings(lift_alarm_enabled=True)
 
 
+@pytest.mark.parametrize("changed", [True, 1.0])
+def test_anti_theft_readback_requires_extension_type(changed) -> None:
+    client = _client()
+    responses = iter([
+        _cfg(anti_theft=[0, 0, 0, None, 1]),
+        {"m": "r", "r": 0, "d": {}},
+        _cfg(anti_theft=[1, 0, 0, None, changed]),
+    ])
+    client._sync_call_app_action = lambda *args, **kwargs: next(responses)
+    with pytest.raises(DreameLawnMowerCommandRejectedError, match="did not confirm"):
+        client._sync_set_anti_theft_settings(lift_alarm_enabled=True)
+
+
 def test_weather_probe_updates_canonical_device_settings_cache() -> None:
     payload = {
         "source": "app_action_weather_protection",
@@ -804,3 +817,65 @@ def test_setting_platforms_add_only_reported_entities_and_follow_late_discovery(
     assert (
         sum(isinstance(entity, DreameLawnMowerAntiTheftSwitch) for entity in added) == 3
     )
+
+
+def test_optional_settings_slots_preserve_unowned_values_on_write():
+    raw = ["0", 1, 0, "", "007", None]
+    result = device_settings.decode_device_settings({
+        "ATA": raw, "WRP": [1, "8", 1, ""], "DND": [0, "60", 300, None],
+    })
+    assert "pin_check_before_power_off_enabled" not in result
+    assert result["rain_protection_duration_hours"] == 8
+    assert result["dnd_start_minutes"] == 60
+    settings = result["anti_theft_settings_raw"]
+    action = device_settings.build_anti_theft_settings_request(
+        settings, lift_alarm_enabled=True,
+    )
+    assert action["d"]["value"] == [1, 1, 0, "", "007", None]
+    assert raw[0] == "0"
+    with pytest.raises(ValueError, match="not reported"):
+        device_settings.build_anti_theft_settings_request(
+            settings, pin_check_before_power_off_enabled=True,
+        )
+
+
+@pytest.mark.parametrize("invalid", [True, 1.5, float("inf"), "", None, 1440])
+def test_corrupt_firmware_slots_do_not_produce_writable_settings(invalid):
+    result = device_settings.decode_device_settings({
+        "BAT": [15, 90, 1, 0, invalid, 480],
+        "DND": [1, invalid, 480],
+        "WRP": [1, invalid, 0],
+        "ATA": [0, 0, invalid],
+    })
+    assert result == {}
+
+
+def test_readable_anti_theft_flags_stay_unavailable_until_record_is_writable():
+    raw = [1, 0, 0, 1, True]
+    settings = device_settings.decode_device_settings({"ATA": raw})
+    settings["available"] = True
+    alarm = object.__new__(DreameLawnMowerAntiTheftSwitch)
+    alarm.coordinator = SimpleNamespace(data=object(), device_settings=settings)
+    alarm._setting_key = "lift_alarm_enabled"
+    assert alarm.is_on is True
+    assert not alarm.available
+    with pytest.raises(ValueError, match="Cannot preserve"):
+        device_settings.build_anti_theft_settings_request(raw, lift_alarm_enabled=False)
+    alarm.coordinator.device_settings = device_settings.decode_device_settings(
+        {"ATA": [1, 0, 0, 1, "007"]},
+    )
+    alarm.coordinator.device_settings["available"] = True
+    assert alarm.available
+
+
+def test_unknown_pin_slot_survives_unrelated_alarm_write_and_readback():
+    raw = [0, 1, 0, "007", None]
+    decoded = device_settings.decode_device_settings({"ATA": raw})
+    assert "pin_check_before_power_off_enabled" not in decoded
+    assert decoded["anti_theft_settings_raw"] == raw
+    request = device_settings.build_anti_theft_settings_request(
+        decoded["anti_theft_settings_raw"], lift_alarm_enabled=True,
+    )
+    assert request["d"]["value"] == [1, 1, 0, "007", None]
+    changed = device_settings.decode_device_settings({"ATA": [1, 1, 0, 7, None]})
+    assert changed["anti_theft_settings_raw"] != request["d"]["value"]

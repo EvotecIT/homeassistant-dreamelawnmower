@@ -103,6 +103,8 @@ def test_coordinator_diagnostics_sanitize_last_failure() -> None:
     )
 
     assert diagnostics == {
+        "last_drive_check": None,
+        "mqtt": None,
         "last_update_success": False,
         "compatibility": {"schedule_protocol": "unknown"},
         "last_scheduled_run": None,

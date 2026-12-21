@@ -9,6 +9,9 @@
     "notification_status_code": "Code d’état : `{code}`"
   },
   "config": {
+    "create_entry": {
+      "default": "Pilotez la tondeuse dans Home Assistant. Pour les cartes et l’historique, [installez Lawn Mower Card]({card}) et [ajoutez un tableau de bord par tondeuse]({guide})."
+    },
     "step": {
       "user": {
         "title": "Connecter un robot tondeuse Dreame",
@@ -382,6 +385,10 @@
     "plan_zone_mowing_preference_update": {
       "name": "Préparer la modification des préférences de tonte d’une zone",
       "description": "Build or send a guarded mowing preference update for the selected map on the mower entity. Zone-scoped settings use the current Home Assistant map/zone selection scope unless zone_id is provided explicitly. Map-level preference_mode updates can be planned without any zone selection. By default this is a dry run that only stores the candidate PRE/PREP request in the last preference write diagnostic sensor. Sending the request requires execute and confirm_preference_write to both be true."
+    },
+    "remote_control_preflight": {
+      "name": "Vérifier la conduite manuelle",
+      "description": "Vérifie les conditions de conduite manuelle sans déplacer la tondeuse. Chaque mouvement fait l’objet d’une nouvelle vérification."
     },
     "remote_control_step": {
       "name": "Exécuter un déplacement télécommandé",

@@ -1,14 +1,17 @@
 """Native remote-control writes sharing existing safety and payload policy."""
 from __future__ import annotations
 
+import copy
 import time
+from datetime import UTC, datetime
 from threading import Event
 from typing import TYPE_CHECKING, Any
 
-from .client_refresh import _run_state_worker
+from .client_refresh import _run_state_worker, async_update_device
 from .client_rpc import async_device_rpc
 from .client_state_reads import read_locked_device_state
-from .device_property_read import LidaxRemoteControlRead
+from .device_property_read import DRIVE_SAFETY_PROPERTIES, LidaxRemoteControlRead
+from .device_types import DreameMowerProperty
 from .exceptions import (
     DeviceException,
     DreameLawnMowerConnectionError,
@@ -23,19 +26,55 @@ if TYPE_CHECKING:
     from .device import DreameMowerDevice
 
 
+def _live_drive_state(device: DreameMowerDevice) -> tuple[object, ...]:
+    """Capture live inputs separately from the isolated cloud projection."""
+    return (
+        device._mqtt_generation,
+        device._task_state_changed_at,
+        *(
+            copy.deepcopy(device.data.get(prop.value))
+            for prop in DRIVE_SAFETY_PROPERTIES
+        ),
+    )
+
+
 async def async_remote_control_step(
     client: DreameLawnMowerClient, rotation: int, velocity: int,
-    prompt: bool | None,
+    prompt: bool | None, *, check_only: bool = False,
 ) -> Any:
     """Require fresh state for movement; allow stops without a fresh read."""
     deadline = time.monotonic() + 20
+    checking = bool(rotation or velocity or check_only)
+    report: dict[str, Any] = {
+        "checked_at": datetime.now(UTC).isoformat(),
+        "check_only": check_only,
+        "preflight": "unavailable",
+        "fault_evidence": "unknown",
+        "dispatched": False,
+        "delivery": "not_sent",
+    }
 
     async def send(_cloud: DreameCloudSession) -> Any:
         refreshed_device = None
         remote_read = None
-        if rotation or velocity:
+        live = client._device
+        baseline = None
+        if check_only and live is not None:
+            if not live._state_lock.acquire(blocking=False):
+                raise RemoteControlStateEvidenceError("Mower state is updating.")
+            try:
+                baseline = _live_drive_state(live)
+            finally:
+                live._state_lock.release()
+        if checking:
             if client._descriptor.model == LIDAX_ULTRA_1200_MODEL:
                 remote_read = LidaxRemoteControlRead()
+            if check_only:
+                refreshed_device = await async_update_device(
+                    client, force_request_properties=True, deadline=deadline,
+                    remote_read=remote_read, drive_preview=True,
+                )
+            elif remote_read is not None:
                 refreshed_device = await client._async_update_device(
                     force_request_properties=True, deadline=deadline,
                     remote_read=remote_read,
@@ -44,6 +83,8 @@ async def async_remote_control_step(
                 refreshed_device = await client._async_update_device(
                     force_request_properties=True, deadline=deadline,
                 )
+            if remote_read is not None:
+                report["fault_evidence"] = "clear"
 
         def require_fresh_evidence(device: DreameMowerDevice) -> None:
             if remote_read is not None and not remote_read.still_safe(device):
@@ -60,7 +101,7 @@ async def async_remote_control_step(
 
             def require_current() -> None:
                 if (cancelled.is_set() or client._closing
-                        or client._device is not device
+                        or client._device is not (live if check_only else device)
                         or time.monotonic() >= deadline):
                     raise DreameLawnMowerConnectionError(
                         "Remote-control preparation expired or was cancelled"
@@ -70,19 +111,24 @@ async def async_remote_control_step(
                         "Device changed after remote-control safety refresh"
                     )
 
-            def prepare(device: DreameMowerDevice) -> tuple[int, int, str]:
+            def prepare(device: DreameMowerDevice) -> tuple[int, int, str] | None:
                 require_current()
-                support = client._remote_control_support_from_device(device)
+                reader = copy.copy(client) if check_only else client
+                support = reader._remote_control_support_from_device(device)
                 require_current()
                 if not support.supported:
                     raise DreameLawnMowerConnectionError(
                         support.reason or "Remote control is not supported."
                     )
-                if (rotation or velocity) and support.state_block_reason:
+                if checking and support.state_block_reason:
+                    report["reason"] = support.state_block_reason
+                    report["preflight"] = "blocked"
                     raise DreameLawnMowerConnectionError(support.state_block_reason)
                 require_fresh_evidence(device)
                 if remote_read is not None:
                     remote_read.prepare(device)
+                if check_only:
+                    return None
                 siid, piid, payload = device._prepare_remote_control_step(
                     rotation, velocity, prompt,
                 )
@@ -97,6 +143,46 @@ async def async_remote_control_step(
             finally:
                 cancelled.set()
 
+        def verify_dispatch(device: DreameMowerDevice) -> None:
+            expected = live if check_only else device
+            if client._closing or client._device is not expected:
+                raise DreameLawnMowerConnectionError(
+                    "Device changed before remote-control dispatch"
+                )
+            require_fresh_evidence(device)
+            pending = device._native_drive_telemetry_pending
+            if remote_read is not None and pending is not None and pending():
+                raise RemoteControlStateEvidenceError(
+                    "New mower telemetry is pending before manual drive."
+                )
+            report["preflight"] = "passed"
+
+        if check_only:
+            if refreshed_device is None:
+                raise DreameLawnMowerConnectionError("No current mower state.")
+            await prepare_device(refreshed_device)
+            # A property poll can change live.data without any MQTT message.
+            # Keep the final comparison and verdict atomic with state workers.
+            if live is None or not live._state_lock.acquire(blocking=False):
+                raise RemoteControlStateEvidenceError("Mower state is updating.")
+            try:
+                if baseline != _live_drive_state(live) or (
+                    remote_read is not None
+                    and (remote_read._newer_task_telemetry(live)
+                         or remote_read._conflicts(
+                             live, refreshed_device.data.get(
+                                 DreameMowerProperty.STATE.value, -1,
+                             )
+                         ))
+                ):
+                    raise RemoteControlStateEvidenceError(
+                        "Mower telemetry changed during the safety check."
+                    )
+                verify_dispatch(refreshed_device)
+            finally:
+                live._state_lock.release()
+            return report
+
         async def command(device: DreameMowerDevice, cloud: DreameCloudSession,
                           protocol: Any, request_id: int) -> Any:
             if prepared is None or device is not prepared_device:
@@ -105,17 +191,8 @@ async def async_remote_control_step(
                 )
             def on_dispatch() -> None:
                 # Do not acquire the state lock under RPC ownership.
-                if client._closing or client._device is not device:
-                    raise DreameLawnMowerConnectionError(
-                        "Device changed before remote-control dispatch"
-                    )
-                require_fresh_evidence(device)
-                pending = device._native_drive_telemetry_pending
-                if (remote_read is not None
-                        and pending is not None and pending()):
-                    raise RemoteControlStateEvidenceError(
-                        "New mower telemetry is pending before manual drive."
-                    )
+                verify_dispatch(device)
+                report.update(dispatched=True, delivery="unconfirmed")
                 device._remote_control = True
 
             siid, piid, payload = prepared
@@ -133,4 +210,23 @@ async def async_remote_control_step(
         except (DeviceException, InvalidActionException) as error:
             raise DreameLawnMowerConnectionError(str(error)) from error
 
-    return await client._async_cloud_read(send)
+    try:
+        result = await client._async_cloud_read(send)
+        if report["dispatched"]:
+            report["delivery"] = "cloud_replied"
+        return result
+    except RemoteControlStateEvidenceError as error:
+        report.update(preflight="blocked", reason=str(error))
+        if "fault status" in str(error):
+            report.update(blocking_property="2.2", fault_evidence="not_clear")
+        if not check_only:
+            raise
+        return report
+    except DreameLawnMowerConnectionError:
+        if not check_only:
+            raise
+        report.setdefault("reason", "Could not verify current mower state.")
+        return report
+    finally:
+        if checking:
+            client.last_drive_check = dict(report)

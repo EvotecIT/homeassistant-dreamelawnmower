@@ -359,6 +359,17 @@ class DreameLawnMowerConfigFlow(ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured()
         return self.async_create_entry(
             title=descriptor.title,
+            description="default",
+            description_placeholders={
+                "guide": (
+                    "https://github.com/EvotecIT/homeassistant-dreamelawnmower/"
+                    "blob/main/docs/dashboard.md"
+                ),
+                "card": (
+                    "https://my.home-assistant.io/redirect/marketplace_repository/"
+                    "?owner=EvotecIT&repository=lovelace-lawn-mower-card&category=plugin"
+                ),
+            },
             data={
                 CONF_ACCOUNT_TYPE: descriptor.account_type,
                 CONF_COUNTRY: descriptor.country,

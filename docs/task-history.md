@@ -119,3 +119,29 @@ Each sample's `continuous` flag states whether its preceding interval can be
 connected; unknown/offline periods and restarts break continuity.
 All responses use private, non-cacheable HTTP headers. A signature for one route
 cannot authorize a different task or photo route.
+
+## What Recorder retains
+
+Signal strength, battery readings and counts retain their history. Live entities
+still expose the full zone list, current settings, map summaries and recent
+notifications. Recorder keeps the individual event and probe summaries without
+copying lists of previous notifications, all zones, preference maps and schedules
+into each change. The card reads these lists from the current entity state.
+
+## Comparing runs
+
+The optional `insights` object compares up to 29 earlier reports already loaded
+in the last 90 days on the same map revision. Opening older reports and revisiting
+a newer one can add comparisons. No background downloads are needed.
+
+- `charging_stops` counts observed transitions from mowing into charging.
+  Missing intervals can hide stops. A missing count means insufficient data.
+- `scheduled_start` links the actual result to one observed Home Assistant plan
+  start within two minutes on the same map and target. Only recent starts are
+  retained. A match does not establish that the schedule caused the run.
+- `repeated_photos` pairs a photo index with the number of earlier reports
+  with a pin at exactly those coordinates. Nearby points are separate.
+- `zone_rates` pairs start times with battery percentage points per 100 m²
+  for completed single-zone runs with complete observations.
+- `changes` compares recorded global settings against the previous comparable
+  run at `previous_start`. Values are ordered from previous to current.

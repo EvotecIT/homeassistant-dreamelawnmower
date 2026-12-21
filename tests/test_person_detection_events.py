@@ -234,3 +234,20 @@ def test_history_reconnect_preserves_condition_until_fresh_notice_or_clear():
     assert history.latest()["active"] is False
     assert history.observe(snapshot())
     assert len(history.recent()) == 3
+
+
+def test_rejected_state_and_malformed_heartbeat_do_not_hide_silence():
+    device = _device()
+    device._last_state_refresh = -1
+    device._message_callback({
+        "method": "properties_changed",
+        "params": [
+            {"siid": 2, "piid": 1, "code": -4004, "value": 3},
+            {"siid": 1, "piid": 1, "value": []},
+        ],
+    })
+    assert device._last_state_refresh == -1
+    assert device.realtime_properties["2.1"]["code"] == -4004
+    assert device.data[DreameMowerProperty.STATE.value] == DreameMowerState.MOWING.value
+    device._message_callback(_message(11, state=DreameMowerState.PAUSED))
+    assert device._last_state_refresh > 0

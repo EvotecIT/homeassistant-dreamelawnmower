@@ -16,6 +16,7 @@ from .device_property_read import (
     apply_device_property_response_plan,
     build_device_property_request,
     cache_polled_heartbeat,
+    project_drive_state,
 )
 from .device_types import DreameMowerProperty
 from .exceptions import (
@@ -92,6 +93,7 @@ async def async_update_device(
     _cleanup: OwnedCleanup | None = None,
     video_read: LidaxVideoStateRead | None = None,
     remote_read: LidaxRemoteControlRead | None = None,
+    drive_preview: bool = False,
 ) -> DreameMowerDevice:
     """Use native startup metadata and RPC with owned legacy state callbacks."""
     if _cleanup is not None:
@@ -114,6 +116,14 @@ async def async_update_device(
 
     def prepare() -> tuple[DreameMowerDevice, list[DreameMowerProperty] | None]:
         ensure_active()
+        if drive_preview:
+            existing = client._device
+            if (existing is None or not existing._ready or existing._update_running
+                    or not existing._protocol.cloud._host):
+                raise RemoteControlStateEvidenceError(
+                    "Wait for a current mower connection before checking manual drive."
+                )
+            return existing, list(_STATE_PROPERTIES)
         device = (
             _cleanup.device
             if _cleanup is not None
@@ -158,6 +168,8 @@ async def async_update_device(
             and now - device._last_state_refresh >= _SILENT_STATE_POLL_SECONDS
         ):
             device._last_state_refresh = now
+            if (owner := getattr(client, "_native_mqtt_connection", None)) is not None:
+                owner.fallback_reads += 1
             poll_generation = device._mqtt_generation
             keys = {MOWER_RAW_STATUS_PROPERTY_KEY}
             for prop in _STATE_PROPERTIES:
@@ -196,7 +208,7 @@ async def async_update_device(
                 rpc_deadline = (
                     deadline if deadline is not None else time.monotonic() + 20
                 )
-                if _cleanup is None and (
+                if not drive_preview and _cleanup is None and (
                     not device._ready
                     or (supplied_deadline is None and not device.cloud_connected)
                 ):
@@ -220,7 +232,10 @@ async def async_update_device(
                         device.data,
                         # Startup can succeed with partial data. Probe the entire
                         # fallback set even if a property has never been cached.
-                        ready=device._ready and poll_generation is None,
+                        ready=(
+                            device._ready and poll_generation is None
+                            and not drive_preview
+                        ),
                         require_fresh_state=force_request_properties
                         or poll_generation is not None,
                         remote_control_read=remote_read is not None,
@@ -262,6 +277,24 @@ async def async_update_device(
                                     deadline=rpc_deadline,
                                 )
                             results = remote_read.with_fault_reply(results, reply)
+
+                if drive_preview:
+                    # Do not enter the normal update plan. State transitions
+                    # there can stop a task or restore previous settings.
+                    def preview() -> DreameMowerDevice:
+                        while not device._state_lock.acquire(timeout=0.05):
+                            ensure_active()
+                        try:
+                            ensure_active()
+                            if client._device is not device:
+                                raise RemoteControlStateEvidenceError(
+                                    "Mower changed during the safety check."
+                                )
+                            return project_drive_state(device, results, remote_read)
+                        finally:
+                            device._state_lock.release()
+
+                    return await _run_state_worker(preview, cancelled)
 
                 from .client_device_actions import async_run_device_plan
 

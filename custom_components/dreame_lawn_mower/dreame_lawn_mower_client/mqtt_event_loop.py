@@ -20,12 +20,16 @@ class MqttEventLoop:
     cancellation. No persistent Paho network thread is started.
     """
 
-    def __init__(self, client: mqtt.Client) -> None:
+    def __init__(
+        self, client: mqtt.Client, *, on_failure: Callable[[], None] | None = None,
+    ) -> None:
+        self._on_failure = on_failure
         self._loop = asyncio.get_running_loop()
         self._client = client
         self._socket: _MqttSocket | None = None
         self._fd: int | None = None
         self._timer: asyncio.TimerHandle | None = None
+        self._polling = False
         self._closed = False
         self._disconnected = False
         self._connecting: asyncio.Task[Any] | None = None
@@ -129,14 +133,36 @@ class MqttEventLoop:
             self._remove(self._socket)
         self._socket = sock
         self._fd = sock.fileno()
-        self._loop.add_reader(self._fd, self._read, sock)
+        try:
+            self._loop.add_reader(self._fd, self._read, sock)
+        except NotImplementedError:
+            # Windows Proactor loops have no reader registration. Paho polls
+            # its own socket without blocking, with the same cancellation owner.
+            self._polling = True
+            self._timer = self._loop.call_later(0, self._poll, sock)
+            return
         self._timer = self._loop.call_later(1, self._misc, sock)
+
+    def _poll(self, sock: _MqttSocket) -> None:
+        self._timer = None
+        if self._closed or self._socket is not sock:
+            return
+        result = self._client.loop(timeout=0.0)
+        if (result == mqtt.MQTT_ERR_SUCCESS and self._socket is sock
+                and not self._closed):
+            self._timer = self._loop.call_later(0.1, self._poll, sock)
+        elif self._socket is sock and not self._closed:
+            if self._on_failure is not None:
+                self._on_failure()
+            self._disconnect()
 
     def _read(self, sock: _MqttSocket) -> None:
         if not self._closed and self._socket is sock:
             self._client.loop_read()
 
     def _write(self, sock: _MqttSocket) -> None:
+        if self._polling:
+            return
         if not self._closed and self._socket is sock and self._fd is not None:
             self._loop.add_writer(self._fd, self._flush, sock)
 
@@ -145,7 +171,7 @@ class MqttEventLoop:
             self._client.loop_write()
 
     def _stop_write(self, sock: _MqttSocket) -> None:
-        if self._socket is sock and self._fd is not None:
+        if not self._polling and self._socket is sock and self._fd is not None:
             self._loop.remove_writer(self._fd)
 
     def _misc(self, sock: _MqttSocket) -> None:
@@ -157,7 +183,7 @@ class MqttEventLoop:
     def _remove(self, sock: _MqttSocket) -> None:
         if self._socket is not sock:
             return
-        if self._fd is not None:
+        if self._fd is not None and not self._polling:
             self._loop.remove_reader(self._fd)
             self._loop.remove_writer(self._fd)
         if self._timer is not None:
@@ -165,6 +191,7 @@ class MqttEventLoop:
             self._timer = None
         self._socket = None
         self._fd = None
+        self._polling = False
 
     def close(self) -> None:
         """Remove loop resources after the caller drains connection attempts."""

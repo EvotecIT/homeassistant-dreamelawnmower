@@ -9,6 +9,9 @@
     "notification_status_code": "Kód stavu: `{code}`"
   },
   "config": {
+    "create_entry": {
+      "default": "Sekačku můžete ovládat v Home Assistant. Pro mapy a historii [nainstalujte Lawn Mower Card]({card}) a [přidejte přehled pro každou sekačku]({guide})."
+    },
     "step": {
       "user": {
         "title": "Připojit robotickou sekačku Dreame",
@@ -383,6 +386,10 @@
     "plan_zone_mowing_preference_update": {
       "name": "Připravit změnu nastavení sečení zóny",
       "description": "Build or send a guarded mowing preference update for the selected map on the mower entity. Zone-scoped settings use the current Home Assistant map/zone selection scope unless zone_id is provided explicitly. Map-level preference_mode updates can be planned without any zone selection. By default this is a dry run that only stores the candidate PRE/PREP request in the last preference write diagnostic sensor. Sending the request requires execute and confirm_preference_write to both be true."
+    },
+    "remote_control_preflight": {
+      "name": "Ověřit ruční ovládání",
+      "description": "Ověří podmínky ručního ovládání bez pohybu sekačky. Kontrola se opakuje před každým pohybem."
     },
     "remote_control_step": {
       "name": "Provést krok dálkového ovládání",

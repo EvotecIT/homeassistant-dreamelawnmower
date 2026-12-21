@@ -119,6 +119,12 @@ def test_lawn_mower_does_not_record_per_refresh_attributes():
         "observed_mowing_time": 20,
         "observed_mowing_time_details": {"minutes": 20},
         "recent_scheduled_runs": [{"duration": 20}],
+        "cloud_update_time": 1700000000,
+        "current_vector_map_mow_path_point_count": 140,
+        "selected_map_preference": {"mode": 1},
+        "selected_zone_preference": {"cutting_height": 5},
+        "available_contour_labels": ["Edge 1", "Edge 2"],
+        "available_zone_ids": [1, 2, 3],
         "mowed_area": 120.5, "cleaned_area": 120.5,
         "mowing_time": 20, "cleaning_time": 20,
         "model": "dreame.mower.p2255", "selected_map_index": 1,
@@ -126,3 +132,42 @@ def test_lawn_mower_does_not_record_per_refresh_attributes():
     assert _recorded_attributes(DreameLawnMower, attributes) == {
         "model": "dreame.mower.p2255", "selected_map_index": 1,
     }
+
+
+def test_live_map_summaries_do_not_churn_recorded_sensor_attributes():
+    from custom_components.dreame_lawn_mower.sensor_map_entities import (
+        DreameLawnMowerCurrentAppMapZoneCountSensor,
+    )
+
+    for count in (12, 72):
+        attrs = {
+            "captured_at": count,
+            "current_app_map": {"points": count},
+            "current_vector_map": {"points": count},
+            "zone_count_source": "vector_map",
+        }
+        assert _recorded_attributes(
+            DreameLawnMowerCurrentAppMapZoneCountSensor, attrs,
+        ) == {"zone_count_source": "vector_map"}
+
+
+def test_recorder_keeps_event_and_probe_summaries_without_duplicate_lists():
+    from custom_components.dreame_lawn_mower.sensor_conditions import (
+        DreameLawnMowerConditionSensor,
+    )
+    from custom_components.dreame_lawn_mower.sensor_diagnostics import (
+        DreameLawnMowerLastPreferenceProbeSensor,
+        DreameLawnMowerLastScheduleProbeSensor,
+    )
+    from custom_components.dreame_lawn_mower.sensor_zone_history import (
+        DreameLawnMowerLeastRecentlyMowedZoneSensor,
+    )
+
+    for entity, key, summary in (
+        (DreameLawnMowerConditionSensor, "recent", {"code": 27}),
+        (DreameLawnMowerLeastRecentlyMowedZoneSensor, "zones", {"zone_id": 1}),
+        (DreameLawnMowerLastPreferenceProbeSensor, "maps", {"map_count": 1}),
+        (DreameLawnMowerLastScheduleProbeSensor, "schedules", {"schedule_count": 1}),
+    ):
+        attrs = {key: [{"index": 1}], **summary}
+        assert _recorded_attributes(entity, attrs) == summary

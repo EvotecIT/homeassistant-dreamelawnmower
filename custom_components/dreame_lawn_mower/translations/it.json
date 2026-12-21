@@ -9,6 +9,9 @@
     "notification_status_code": "Codice stato: `{code}`"
   },
   "config": {
+    "create_entry": {
+      "default": "Puoi controllare il tosaerba in Home Assistant. Per mappe e cronologia, [installa Lawn Mower Card]({card}) e [crea una dashboard per ogni tosaerba]({guide})."
+    },
     "step": {
       "user": {
         "title": "Collega il robot tagliaerba Dreame",
@@ -382,6 +385,10 @@
     "plan_zone_mowing_preference_update": {
       "name": "Preparare la modifica delle preferenze di taglio di una zona",
       "description": "Build or send a guarded mowing preference update for the selected map on the mower entity. Zone-scoped settings use the current Home Assistant map/zone selection scope unless zone_id is provided explicitly. Map-level preference_mode updates can be planned without any zone selection. By default this is a dry run that only stores the candidate PRE/PREP request in the last preference write diagnostic sensor. Sending the request requires execute and confirm_preference_write to both be true."
+    },
+    "remote_control_preflight": {
+      "name": "Verifica la guida manuale",
+      "description": "Verifica la guida manuale senza spostare il tosaerba. Ogni movimento richiede una nuova verifica."
     },
     "remote_control_step": {
       "name": "Eseguire un movimento con il telecomando",

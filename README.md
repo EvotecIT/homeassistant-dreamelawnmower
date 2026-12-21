@@ -36,6 +36,8 @@ the [supported mower list](docs/supported-mowers.md) first: model, firmware,
 and account region decide which extras your mower gets. Requires
 **Home Assistant 2025.1.0 or newer**.
 
+[Set up a dashboard for each mower](docs/dashboard.md) using Marketplace or HACS.
+
 ## Installation
 
 ### Home Assistant 2026.11 and newer
@@ -146,6 +148,25 @@ Map routes show observed movement, not verified cut-area coverage. Map display
 and selection are supported; editing no-go areas, virtual walls,
 or garden geometry is not. Confirm the map and target before any mowing action,
 and keep movement and maintenance operations supervised.
+
+## Checking manual drive
+
+In **Developer tools → Actions**, run `dreame_lawn_mower.remote_control_preflight`.
+With one mower, leave **Config entry ID** blank. With several mowers, open
+**Developer tools → Template** and enter `{{ config_entry_id('lawn_mower.garden') }}`.
+Replace `lawn_mower.garden` with the target mower’s entity ID. Copy the rendered
+ID into the action’s **Config entry ID** field (`entry_id`).
+
+The action checks current eligibility without sending a drive command.
+User calls require read access to the selected mower. Mower controls such as Stop, Pause and Cancel interrupt a pending readiness
+check. Only one check can run per mower at a time.
+A pass applies only to that check.
+The mower can change state, and every movement runs its own checks.
+
+Downloaded diagnostics include the latest check, its time, fault evidence and
+delivery status. A cloud reply does not confirm physical movement. The MQTT
+section shows the region, subscription state, last message and last applied
+state times, reconnects, subscription retries and fallback reads.
 
 ## Support
 

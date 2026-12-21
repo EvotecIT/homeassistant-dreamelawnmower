@@ -603,9 +603,13 @@ def _encode_bool(value: Any, *, default: bool | None = None) -> int:
 
 
 def _to_int(value: Any) -> int | None:
+    if isinstance(value, bool) or (
+        isinstance(value, float) and not value.is_integer()
+    ):
+        return None
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 

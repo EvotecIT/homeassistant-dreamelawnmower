@@ -25,6 +25,26 @@ from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.exceptions imp
 from .test_unknown_properties import _device_stub
 
 
+def test_state_receipt_precedes_failed_map_and_cache_replacement():
+    device, _ = _device_stub()
+    device._map_manager = SimpleNamespace()
+    receipt = Mock()
+    plan = device._message_plan(
+        {"method": "properties_changed", "params": [
+            {"siid": 2, "piid": 1, "value": 2},
+            {**device.property_mapping[DreameMowerProperty.MAP_DATA], "value": "frame"},
+        ]},
+        mqtt_received_monotonic=10.0, on_state=receipt,
+    )
+    assert isinstance(next(plan), device_action_plan.MapProperties)
+    receipt.assert_called_once_with()
+    device.realtime_properties["2.1"] = {"value": 3}
+    with pytest.raises(TimeoutError):
+        plan.throw(TimeoutError())
+    receipt.assert_called_once_with()
+    assert device.realtime_properties["2.1"] == {"value": 3}
+
+
 def test_map_io_cannot_apply_older_mqtt_state_after_a_newer_refresh():
     device, _ = _device_stub()
     battery = DreameMowerProperty.BATTERY_LEVEL

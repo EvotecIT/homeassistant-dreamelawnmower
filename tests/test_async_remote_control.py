@@ -14,6 +14,7 @@ from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
     DreameLawnMowerClient,
     DreameLawnMowerDescriptor,
     client_mqtt_messages,
+    client_remote_control,
 )
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device import (
     DreameMowerDevice,
@@ -40,7 +41,8 @@ from .test_async_cloud_session import (
 
 @pytest.mark.parametrize("case", [
     "paused", "repeat", "legacy_repeat", "unsupported_optional_properties",
-    "fresh_mqtt",
+    "preflight_live_poll", "fresh_mqtt",
+    "preflight", "preflight_missing_error", "preflight_navigation",
     "retry_clear", "retry_fault", "retry_newer_fault", "task_flags_missing_error",
     "duplicate_error", "failed_error", "retry_null",
     "retry_flags_low", "retry_flags_charging", "retry_flags_returning",
@@ -89,7 +91,10 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
         "retry_flags_returning": (2, 1, DreameMowerState.RETURNING),
         "retry_flags_docked": (1, 1, [*heartbeat[:11], 207, *heartbeat[12:]]),
     }
-    task_flags = case.startswith("task_flags") or case in during_retry
+    task_flags = (
+        case.startswith("task_flags") or case in during_retry
+        or case == "preflight_navigation"
+    )
     pending_cases = {"queued_fault_during_login", "handoff_fault_during_login"}
     changed_cases = delayed_updates | {"cached_charging", "fault_while_connecting"}
 
@@ -144,6 +149,9 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                 }.get(case, DreameMowerState.PAUSED),
                 (2, 2): 55 if case == "fault" else -1,
             }
+            if case == "preflight_navigation":
+                values[2, 1] = DreameMowerState.ERROR
+                values[2, 2] = 1
             if reads == 2:
                 assert [(r["siid"], r["piid"]) for r in body["params"]] == [(2, 2)]
                 if case in during_retry:
@@ -199,6 +207,8 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                     if (row["siid"], row["piid"]) in {(3, 1), (3, 2)}
                 )
         else:
+            if body["method"] == "action":
+                writes.append(body)
             assert body["method"] == "set_properties"
             writes.extend(body["params"])
             rows = [{"code": 0}]
@@ -215,7 +225,8 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                 **{**OPTIONS, "account_type": "mova"},
                 descriptor=DreameLawnMowerDescriptor(
                     did="42", name="Garden",
-                    model=("mova.mower.g2529c" if case == "other_model"
+                    model=("mova.mower.g2529c" if case in {
+                        "other_model", "preflight_navigation"}
                            else "mova.mower.g2529d"),
                     display_model="LiDAX Ultra", account_type="mova", country="eu",
                 ), session=session,
@@ -275,6 +286,54 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                     await publish(1, 1, heartbeat)
                 elif task_queued_before_read:
                     await publish(4, 7, 5)
+                if case.startswith("preflight"):
+                    if case == "preflight_navigation":
+                        from types import SimpleNamespace
+                        device.data[DreameMowerProperty.ERROR.value] = -1
+                        device.status.go_to_zone = SimpleNamespace(
+                            stop=True, cleaning_mode=None,
+                        )
+                    callback = (lambda _: pytest.fail("Consumed pending callback"), 1)
+                    device._pending_property_callbacks = [callback]
+                    before = device.data.copy()
+                    if case == "preflight_live_poll":
+                        update = client_remote_control.async_update_device
+
+                        async def poll_after_projection(*args, **kwargs):
+                            projected = await update(*args, **kwargs)
+                            with device._state_lock:
+                                device.data[DreameMowerProperty.BATTERY_LEVEL.value] = 5
+                            return projected
+
+                        monkeypatch.setattr(
+                            client_remote_control, "async_update_device",
+                            poll_after_projection,
+                        )
+                        before[DreameMowerProperty.BATTERY_LEVEL.value] = 5
+                    report = await client.async_remote_control_preflight()
+                    assert device._pending_property_callbacks == [callback]
+                    assert device.data == before
+                    device._pending_property_callbacks = []
+                    assert report == client.last_drive_check
+                    assert report["check_only"] and not report["dispatched"]
+                    assert not writes and not device._remote_control
+                    if case == "preflight_navigation":
+                        assert report["preflight"] == "blocked"
+                        assert device.status.go_to_zone.stop
+                        assert reads == 1
+                    elif case == "preflight_live_poll":
+                        assert report["preflight"] == "blocked"
+                        assert "telemetry changed" in report["reason"]
+                        assert reads == 1
+                    elif case == "preflight":
+                        assert report["preflight"] == "passed"
+                        assert report["fault_evidence"] == "clear"
+                        assert reads == 1
+                    else:
+                        assert report["preflight"] == "blocked"
+                        assert report["blocking_property"] == "2.2"
+                        assert reads == 2
+                    return
                 velocity = 0 if case == "stop" else 100
                 move = client.async_remote_control_move_step(
                     velocity=velocity, prompt=False,
@@ -590,4 +649,51 @@ def test_state_lock_wait_is_cancellable_before_holder_releases(monkeypatch, kind
                 if operation:
                     await asyncio.gather(operation, return_exceptions=True)
                 await client.async_close()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("control", ["stop", "zero", "pause", "cancel"])
+def test_controls_preempt_slow_drive_preview(monkeypatch, control):
+    async def scenario():
+        async with ClientSession() as session:
+            client = client_for(session)
+            reading = asyncio.Event()
+            released = asyncio.Event()
+
+            async def step(owner, rotation, velocity, prompt, *, check_only=False):
+                if check_only:
+                    reading.set()
+                    try:
+                        await asyncio.Event().wait()
+                    finally:
+                        released.set()
+                assert released.is_set()
+                assert (rotation, velocity) == (0, 0)
+                return "stopped"
+
+            monkeypatch.setattr(
+                client_remote_control, "async_remote_control_step", step,
+            )
+            preview = asyncio.create_task(client.async_remote_control_preflight())
+            await asyncio.wait_for(reading.wait(), 2)
+            async def interrupt():
+                assert released.is_set()
+                return True
+
+            monkeypatch.setattr(client, "_async_pause_mowing", interrupt)
+            monkeypatch.setattr(client, "_async_cancel_current_task", interrupt)
+            command = {
+                "stop": client.async_remote_control_stop,
+                "zero": client.async_remote_control_move_step,
+                "pause": client.async_pause,
+                "cancel": client.async_cancel_current_task,
+            }[control]
+            result = await asyncio.wait_for(command(), 2)
+            assert result == {"stop": "stopped", "zero": "stopped",
+                              "pause": None, "cancel": True}[control]
+            with pytest.raises(DreameLawnMowerConnectionError, match="interrupted"):
+                await preview
+            assert not client._task_control_gate.locked()
+            assert not client._cloud_read_tasks
+
     asyncio.run(scenario())

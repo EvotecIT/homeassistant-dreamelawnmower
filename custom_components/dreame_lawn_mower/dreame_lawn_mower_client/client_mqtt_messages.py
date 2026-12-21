@@ -174,9 +174,24 @@ class NativeMqttMessages:
                         current_message: dict[str, Any] = message,
                         message_received_at: float | None = received_at,
                     ) -> Generator[DevicePlanEffect, Any]:
+                        owner = getattr(
+                            self._protocol, "_native_mqtt_connection", None,
+                        )
+
+                        def record_state() -> None:
+                            # Report acceptance before map I/O can fail or a poll
+                            # can replace the cached heartbeat.
+                            if owner is not None and message_received_at is not None:
+                                owner.received(
+                                    received_at=message_received_at, state=True,
+                                )
+
+                        if owner is not None and message_received_at is not None:
+                            owner.received(received_at=message_received_at, state=False)
                         return device._message_plan(
                             current_message,
                             mqtt_received_monotonic=message_received_at,
+                            on_state=record_state,
                         )
 
                     def require_device(

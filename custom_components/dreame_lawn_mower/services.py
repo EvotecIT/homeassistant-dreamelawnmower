@@ -5,14 +5,21 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 import voluptuous as vol
+from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
 from .coordinator import DreameLawnMowerCoordinator
@@ -74,6 +81,7 @@ ATTR_ZONE_ID = "zone_id"
 SERVICE_PLAN_MOWING_PREFERENCE_UPDATE = "plan_mowing_preference_update"
 SERVICE_PLAN_MAINTENANCE_RESET = "plan_maintenance_reset"
 SERVICE_PLAN_SCHEDULE_UPLOAD = "plan_schedule_upload"
+SERVICE_REMOTE_CONTROL_PREFLIGHT = "remote_control_preflight"
 SERVICE_REMOTE_CONTROL_STEP = "remote_control_step"
 SERVICE_REMOTE_CONTROL_STOP = "remote_control_stop"
 SERVICE_SET_SCHEDULE_PLAN_ENABLED = "set_schedule_plan_enabled"
@@ -309,9 +317,49 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     if domain_data.get(_SERVICES_REGISTERED):
         return
 
+    def guard_drive(
+        coordinator: DreameLawnMowerCoordinator, *, check_only: bool,
+    ) -> dict[str, Any] | None:
+        try:
+            _guard_remote_control_step(coordinator)
+        except HomeAssistantError as error:
+            report = {
+                "preflight": "blocked", "check_only": check_only, "reason": str(error),
+                "checked_at": datetime.now(UTC).isoformat(),
+                "dispatched": False, "delivery": "not_sent",
+                "fault_evidence": "unknown",
+            }
+            coordinator.client.last_drive_check = report
+            if not check_only:
+                raise
+            return report
+        return None
+
+    async def async_handle_remote_control_preflight(
+        call: ServiceCall,
+    ) -> dict[str, Any]:
+        coordinator = _coordinator_from_call(hass, call)
+        if (user_id := call.context.user_id) is not None:
+            user = await hass.auth.async_get_user(user_id)
+            entity_id = er.async_get(hass).async_get_entity_id(
+                "lawn_mower", DOMAIN,
+                f"{coordinator.client.descriptor.unique_id}_mower",
+            )
+            if (user is None or entity_id is None
+                    or not user.permissions.check_entity(entity_id, POLICY_READ)):
+                raise Unauthorized(context=call.context)
+            if coordinator is not _coordinator_from_call(hass, call):
+                raise Unauthorized(context=call.context)
+        if report := guard_drive(coordinator, check_only=True):
+            return report
+        try:
+            return await coordinator.client.async_remote_control_preflight()
+        except DreameLawnMowerConnectionError as error:
+            raise HomeAssistantError(str(error)) from error
+
     async def async_handle_remote_control_step(call: ServiceCall) -> None:
         coordinator = _coordinator_from_call(hass, call)
-        _guard_remote_control_step(coordinator)
+        guard_drive(coordinator, check_only=False)
         with _remote_control_errors():
             await coordinator.client.async_remote_control_move_step(
                 rotation=call.data[ATTR_ROTATION],
@@ -425,6 +473,13 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             await coordinator.async_request_refresh()
         _notify_maintenance_reset(coordinator, result)
 
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_REMOTE_CONTROL_PREFLIGHT,
+        async_handle_remote_control_preflight,
+        schema=REMOTE_CONTROL_STOP_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
     hass.services.async_register(
         DOMAIN,
         SERVICE_REMOTE_CONTROL_STEP,

@@ -407,3 +407,49 @@ def test_unverified_and_foreign_map_readings_do_not_acquire_later_provenance():
     assert result["settings"] == settings
     assert result["settings_observed_at"] == START + 60
     assert result["settings_timing"] == "first_observed"
+
+
+def test_history_insights_match_map_and_zone_and_ignore_battery_gaps():
+    from datetime import UTC, datetime
+
+    from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
+        task_insights,
+    )
+
+    task = replace(
+        detail(), mode=2, per_zone_settings=False, obstacle_photo_pins=((0, 20, 10),),
+    )
+    prior = replace(
+        task, id="prior", started_at=START - 600, ended_at=START - 300,
+        recorded_settings={"mowing_height_cm": 4},
+    )
+    other_map = replace(prior, id="other", map_revision="b" * 32)
+    other_zone = replace(
+        prior, id="zone", zone_results=((8, 2),), obstacle_photo_pins=(),
+    )
+    samples = [
+        {"at": at, "charging": charging, "active": True, "continuous": True}
+        for at, charging in (
+            (0, False), (20, True), (35, True), (60, False), (600, True),
+        )
+    ]
+
+    def battery(item):
+        return {
+            "samples": samples, "coverage": "complete", "settings": {"map_index": 1},
+            "percentage_points_per_sqm": 0.1 if item == task else 0.15,
+        }
+
+    stamp = datetime.fromtimestamp(START, UTC).isoformat()
+    start = {"task_type": "zone", "status": "started", "target_ids": [4],
+             "map_index": 1, "observed_at": stamp}
+    report = task_insights.task_insights(
+        task, [task, prior, other_zone, other_map], battery, [start],
+    )
+    assert report["repeated_photos"] == [[0, 1]]
+    assert report["zone_rates"] == [[START, 10], [START - 600, 15]]
+    assert report["changes"] == {"mowing_height_cm": [4, 5.5]}
+    assert report["charging_stops"] == 1
+    assert report["scheduled_start"] == stamp
+    ambiguous = task_insights.task_insights(task, [], battery, [start, start])
+    assert ambiguous["scheduled_start"] is None

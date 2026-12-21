@@ -105,6 +105,15 @@ def build_coordinator_diagnostics(coordinator: object) -> dict[str, Any]:
             }
     return {
         "last_update_success": getattr(coordinator, "last_update_success", None),
+        "last_drive_check": getattr(
+            getattr(coordinator, "client", None), "last_drive_check", None
+        ),
+        "mqtt": (
+            connection.diagnostics()
+            if (connection := getattr(
+                getattr(coordinator, "client", None), "_native_mqtt_connection", None
+            )) is not None else None
+        ),
         "feature_capabilities": coordinator_feature_capabilities(coordinator),
         "compatibility": coordinator_compatibility_summary(coordinator),
         "last_scheduled_run": getattr(coordinator, "last_scheduled_run", None),
