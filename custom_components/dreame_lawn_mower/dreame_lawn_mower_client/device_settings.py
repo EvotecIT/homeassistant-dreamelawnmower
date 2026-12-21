@@ -127,6 +127,10 @@ def decode_anti_theft_settings(
     ]
     result: dict[str, Any] = {
         "anti_theft_settings_available": True,
+        "anti_theft_settings_writable": all(
+            item is None or type(item) in (str, int)
+            for item in record[ANTI_THEFT_PIN_CHECK_INDEX:]
+        ),
         "anti_theft_supported_settings": supported_settings,
         "lift_alarm_enabled": bool(record[ANTI_THEFT_LIFT_ALARM_INDEX]),
         "off_map_alarm_enabled": bool(record[ANTI_THEFT_OFF_MAP_ALARM_INDEX]),
@@ -294,10 +298,7 @@ def build_anti_theft_settings_request(
     if decoded is None:
         raise ValueError("Anti-theft settings require at least three flags.")
     record = decoded["anti_theft_settings_raw"]
-    if any(
-        item is not None and type(item) not in (str, int)
-        for item in record[ANTI_THEFT_PIN_CHECK_INDEX:]
-    ):
+    if not decoded["anti_theft_settings_writable"]:
         raise ValueError("Cannot preserve an unknown anti-theft setting.")
     changes = (
         (ANTI_THEFT_LIFT_ALARM_INDEX, lift_alarm_enabled),

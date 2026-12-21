@@ -835,3 +835,21 @@ def test_corrupt_firmware_slots_do_not_produce_writable_settings(invalid):
         "ATA": [0, 0, invalid],
     })
     assert result == {}
+
+
+def test_readable_anti_theft_flags_stay_unavailable_until_record_is_writable():
+    raw = [1, 0, 0, 1, True]
+    settings = device_settings.decode_device_settings({"ATA": raw})
+    settings["available"] = True
+    alarm = object.__new__(DreameLawnMowerAntiTheftSwitch)
+    alarm.coordinator = SimpleNamespace(data=object(), device_settings=settings)
+    alarm._setting_key = "lift_alarm_enabled"
+    assert alarm.is_on is True
+    assert not alarm.available
+    with pytest.raises(ValueError, match="Cannot preserve"):
+        device_settings.build_anti_theft_settings_request(raw, lift_alarm_enabled=False)
+    alarm.coordinator.device_settings = device_settings.decode_device_settings(
+        {"ATA": [1, 0, 0, 1, "007"]},
+    )
+    alarm.coordinator.device_settings["available"] = True
+    assert alarm.available

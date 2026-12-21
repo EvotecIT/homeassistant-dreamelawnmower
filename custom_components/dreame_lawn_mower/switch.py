@@ -398,6 +398,8 @@ class DreameLawnMowerAntiTheftSwitch(DreameLawnMowerEntity, SwitchEntity):
         supported = settings.get("anti_theft_supported_settings") if settings else None
         return bool(
             self.coordinator.data is not None
+            and settings is not None
+            and settings.get("anti_theft_settings_writable", True) is True
             and isinstance(supported, list)
             and self._setting_key in supported
         )
