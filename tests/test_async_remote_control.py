@@ -650,3 +650,38 @@ def test_state_lock_wait_is_cancellable_before_holder_releases(monkeypatch, kind
                     await asyncio.gather(operation, return_exceptions=True)
                 await client.async_close()
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("explicit_stop", [True, False])
+def test_stop_preempts_slow_drive_preview(monkeypatch, explicit_stop):
+    async def scenario():
+        async with ClientSession() as session:
+            client = client_for(session)
+            reading = asyncio.Event()
+            released = asyncio.Event()
+
+            async def step(owner, rotation, velocity, prompt, *, check_only=False):
+                if check_only:
+                    reading.set()
+                    try:
+                        await asyncio.Event().wait()
+                    finally:
+                        released.set()
+                assert released.is_set()
+                assert (rotation, velocity) == (0, 0)
+                return "stopped"
+
+            monkeypatch.setattr(
+                client_remote_control, "async_remote_control_step", step,
+            )
+            preview = asyncio.create_task(client.async_remote_control_preflight())
+            await asyncio.wait_for(reading.wait(), 2)
+            stop = (client.async_remote_control_stop() if explicit_stop
+                    else client.async_remote_control_move_step(rotation=0, velocity=0))
+            assert await asyncio.wait_for(stop, 2) == "stopped"
+            with pytest.raises(DreameLawnMowerConnectionError, match="interrupted"):
+                await preview
+            assert not client._task_control_gate.locked()
+            assert not client._cloud_read_tasks
+
+    asyncio.run(scenario())

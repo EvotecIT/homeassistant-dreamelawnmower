@@ -158,6 +158,8 @@ Replace `lawn_mower.garden` with the target mower’s entity ID. Copy the render
 ID into the action’s **Config entry ID** field (`entry_id`).
 
 The action checks current eligibility without sending a drive command.
+User calls require read access to the selected mower. A manual stop interrupts
+a pending readiness check, and only one check can run per mower at a time.
 A pass applies only to that check.
 The mower can change state, and every movement runs its own checks.
 

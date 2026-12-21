@@ -5,7 +5,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-import voluptuous as vol
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.dreame_lawn_mower.services import (
@@ -23,6 +22,7 @@ from custom_components.dreame_lawn_mower.services import (
     _mowing_preference_notification,
     _preference_change_request,
     _schedule_write_notification,
+    vol,  # HA may replace voluptuous during startup. Use the schema backend.
 )
 
 
@@ -714,10 +714,54 @@ def test_registered_drive_preflight_never_calls_movement(monkeypatch) -> None:
     assert options["supports_response"] is services.SupportsResponse.ONLY
     with pytest.raises(vol.Invalid):
         options["schema"]({"velocity": 100})
-    call = SimpleNamespace(data={})
+    call = SimpleNamespace(data={}, context=SimpleNamespace(user_id=None))
     assert asyncio.run(handler(call)) == {"preflight": "passed", "dispatched": False}
     coordinator.data = _snapshot(activity="mowing", state="mowing")
     blocked = asyncio.run(handler(call))
     assert blocked["preflight"] == "blocked" and blocked["dispatched"] is False
     preview.assert_awaited_once_with()
     move.assert_not_awaited()
+
+
+@pytest.mark.parametrize("entry", [None, "garden"])
+def test_drive_check_requires_mower_access_before_state_or_cloud(monkeypatch, entry):
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+
+    from custom_components.dreame_lawn_mower import services
+
+    preview = AsyncMock(return_value={"preflight": "passed"})
+    coordinator = _coordinator(_snapshot(activity="idle", state="idle"))
+    coordinator.client = SimpleNamespace(
+        descriptor=SimpleNamespace(unique_id="garden"),
+        async_remote_control_preflight=preview,
+    )
+    monkeypatch.setattr(services, "_coordinator_from_call", lambda *_: coordinator)
+    registry = Mock()
+    registry.async_get_entity_id.return_value = "lawn_mower.renamed"
+    monkeypatch.setattr(services.er, "async_get", lambda _: registry)
+    check = Mock(return_value=False)
+    user = SimpleNamespace(permissions=SimpleNamespace(check_entity=check))
+    auth = SimpleNamespace(async_get_user=AsyncMock(return_value=user))
+    handlers = {}
+
+    def register(domain, name, handler, **kwargs):
+        handlers[name] = handler
+
+    hass = SimpleNamespace(
+        auth=auth, data={}, services=SimpleNamespace(async_register=register),
+    )
+    asyncio.run(services.async_setup_services(hass))
+    handler = handlers["remote_control_preflight"]
+    call = SimpleNamespace(data={"entry_id": entry} if entry else {},
+                           context=SimpleNamespace(user_id="guest"))
+    with pytest.raises(services.Unauthorized):
+        asyncio.run(handler(call))
+    check.assert_called_once_with("lawn_mower.renamed", services.POLICY_READ)
+    registry.async_get_entity_id.assert_called_once_with(
+        "lawn_mower", services.DOMAIN, "garden_mower",
+    )
+    preview.assert_not_awaited()
+    check.return_value = True
+    assert asyncio.run(handler(call)) == {"preflight": "passed"}
+    preview.assert_awaited_once_with()

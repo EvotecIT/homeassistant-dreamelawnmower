@@ -9,11 +9,17 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 
 import voluptuous as vol
+from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
 from .coordinator import DreameLawnMowerCoordinator
@@ -333,9 +339,23 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         call: ServiceCall,
     ) -> dict[str, Any]:
         coordinator = _coordinator_from_call(hass, call)
+        if (user_id := call.context.user_id) is not None:
+            user = await hass.auth.async_get_user(user_id)
+            entity_id = er.async_get(hass).async_get_entity_id(
+                "lawn_mower", DOMAIN,
+                f"{coordinator.client.descriptor.unique_id}_mower",
+            )
+            if (user is None or entity_id is None
+                    or not user.permissions.check_entity(entity_id, POLICY_READ)):
+                raise Unauthorized(context=call.context)
+            if coordinator is not _coordinator_from_call(hass, call):
+                raise Unauthorized(context=call.context)
         if report := guard_drive(coordinator, check_only=True):
             return report
-        return await coordinator.client.async_remote_control_preflight()
+        try:
+            return await coordinator.client.async_remote_control_preflight()
+        except DreameLawnMowerConnectionError as error:
+            raise HomeAssistantError(str(error)) from error
 
     async def async_handle_remote_control_step(call: ServiceCall) -> None:
         coordinator = _coordinator_from_call(hass, call)
