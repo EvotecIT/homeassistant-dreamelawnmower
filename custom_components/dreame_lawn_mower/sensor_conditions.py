@@ -30,6 +30,8 @@ _DESCRIPTIONS = {
 class DreameLawnMowerConditionSensor(DreameLawnMowerEntity, SensorEntity):
     """Expose the latest fault or actionable notice after it clears."""
 
+    _unrecorded_attributes = frozenset({"recent"})
+
     def __init__(
         self, coordinator: DreameLawnMowerCoordinator, *, kind: str
     ) -> None:

@@ -120,6 +120,14 @@ connected; unknown/offline periods and restarts break continuity.
 All responses use private, non-cacheable HTTP headers. A signature for one route
 cannot authorize a different task or photo route.
 
+## What Recorder retains
+
+Signal strength, battery readings and counts retain their history. Live entities
+still expose the full zone list, current settings, map summaries and recent
+notifications. Recorder keeps the individual event and probe summaries without
+copying lists of previous notifications, all zones, preference maps and schedules
+into each change. The card reads these lists from the current entity state.
+
 ## Comparing runs
 
 The optional `insights` object compares up to 29 earlier reports already loaded

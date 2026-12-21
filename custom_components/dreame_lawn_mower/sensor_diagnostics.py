@@ -229,6 +229,8 @@ class DreameLawnMowerLastScheduleProbeSensor(
 ):
     """Expose the last read-only schedule probe result."""
 
+    _unrecorded_attributes = frozenset({"schedules"})
+
     _attr_name = "Last Schedule Probe"
     _attr_icon = "mdi:calendar-search"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -501,6 +503,8 @@ class DreameLawnMowerLastPreferenceProbeSensor(
     SensorEntity,
 ):
     """Expose the last read-only mowing preference probe result."""
+
+    _unrecorded_attributes = frozenset({"maps"})
 
     _attr_name = "Last Preference Probe"
     _attr_icon = "mdi:tune-variant"
