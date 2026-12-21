@@ -31,6 +31,7 @@ class NativeMqttConnection:
         self._closed = False
         self._topic: str | None = None
         self._mid: int | None = None
+        self._refresh_on_ack = False
         self._subscription = "disconnected"
         self._subscribed_at = 0.0
         self._last_state = 0.0
@@ -99,6 +100,7 @@ class NativeMqttConnection:
                     self._resubscriptions += 1
                     self._recovery_reason = "silent"
                     recovery_at = now
+                    self._refresh_on_ack = True
                     self.subscribe(client, self._topic)
                     continue
             try:
@@ -135,6 +137,11 @@ class NativeMqttConnection:
                     self._recovery_reason = "refused"
                 else:
                     self._subscription = "acknowledged"
+                    if self._refresh_on_ack:
+                        self._refresh_on_ack = False
+                        device = self._owner._device
+                        if device is not None and not self._closed:
+                            device.schedule_update(0, True)
             if original_subscribe is not None:
                 original_subscribe(*args)
 
@@ -149,6 +156,7 @@ class NativeMqttConnection:
             if accepted:
                 self._connections += 1
                 self._last_state = self._loop.time()
+                self._refresh_on_ack = False
                 self._topic = None
                 self._mid = None
                 self._subscription = "connected"

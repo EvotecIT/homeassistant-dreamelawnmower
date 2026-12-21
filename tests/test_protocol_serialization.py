@@ -117,8 +117,9 @@ def test_real_mqtt_connections_release_network_threads_on_shutdown(
                 connection_lost = asyncio.Event()
                 client = mqtt.Client()
 
+                mower = Mock(_closing=False)
                 owner = (
-                    client_mqtt_connection.NativeMqttConnection(Mock(_closing=False))
+                    client_mqtt_connection.NativeMqttConnection(mower)
                     if managed
                     else None
                 )
@@ -163,6 +164,7 @@ def test_real_mqtt_connections_release_network_threads_on_shutdown(
                         subscribed.clear()
                         owner.received(state=False)
                         await asyncio.wait_for(subscribed.wait(), 2)
+                        mower._device.schedule_update.assert_called_once_with(0, True)
                         assert owner.diagnostics()["resubscriptions"] == 1
                         assert owner.diagnostics()["reconnects"] == 0
                         connected.clear()
