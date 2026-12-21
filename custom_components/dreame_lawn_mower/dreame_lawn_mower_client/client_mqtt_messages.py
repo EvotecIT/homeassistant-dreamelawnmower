@@ -192,8 +192,8 @@ class NativeMqttMessages:
                         require_device=require_device,
                     )
                     owner = self._protocol._native_mqtt_connection
-                    if owner is not None and self._active():
-                        owner.received(state=any(
+                    if owner is not None and self._active() and received_at is not None:
+                        owner.received(received_at=received_at, state=any(
                             (entry := self._device.realtime_properties.get(key, {}))
                             .get("mqtt_received_monotonic") == received_at
                             and meaningful_state_update(

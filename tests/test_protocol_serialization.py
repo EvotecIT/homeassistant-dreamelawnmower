@@ -162,11 +162,16 @@ def test_real_mqtt_connections_release_network_threads_on_shutdown(
                     if silent_state and cycle == 0:
                         assert owner.diagnostics()["subscription"] == "acknowledged"
                         subscribed.clear()
-                        owner.received(state=False)
+                        queued_at = time.monotonic()
+                        owner.received(state=False, received_at=queued_at)
                         await asyncio.wait_for(subscribed.wait(), 2)
                         mower._device.schedule_update.assert_called_once_with(0, True)
                         assert owner.diagnostics()["resubscriptions"] == 1
                         assert owner.diagnostics()["reconnects"] == 0
+                        # Completing an old state message after SUBACK must
+                        # not postpone reconnecting this silent subscription.
+                        owner.received(state=True, received_at=queued_at)
+                        assert owner.diagnostics()["last_state_at"] is None
                         connected.clear()
                         subscribed.clear()
                         await asyncio.wait_for(disconnected.get(), 2)

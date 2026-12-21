@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -58,15 +59,21 @@ class NativeMqttConnection:
             "last_recovery_reason": self._recovery_reason,
         }
 
-    def received(self, *, state: bool) -> None:
-        self._last_message_at = datetime.now(UTC).isoformat()
-        if state:
-            self._last_state = self._loop.time()
+    def received(self, *, state: bool, received_at: float) -> None:
+        # Application can lag behind socket receipt. Only traffic received
+        # after the current subscription can establish its liveness.
+        if received_at < self._subscribed_at:
+            return
+        age = max(0.0, time.monotonic() - received_at)
+        receipt = datetime.fromtimestamp(time.time() - age, UTC)
+        self._last_message_at = receipt.isoformat()
+        if state and received_at >= self._last_state:
+            self._last_state = received_at
             self._last_state_at = self._last_message_at
 
     def subscribe(self, client: mqtt.Client, topic: str) -> None:
         self._topic = topic
-        self._subscribed_at = self._loop.time()
+        self._subscribed_at = time.monotonic()
         code, self._mid = client.subscribe(topic)
         self._subscription = "pending" if code == mqtt.MQTT_ERR_SUCCESS else "failed"
 
@@ -75,7 +82,7 @@ class NativeMqttConnection:
         # keep arriving while the broker no longer forwards mower state.
         recovery_at: float | None = None
         while not disconnected.is_set() and not self._closed:
-            now = self._loop.time()
+            now = time.monotonic()
             if self._subscription in {"failed", "refused"}:
                 self._recovery_reason = self._subscription
                 return
@@ -155,7 +162,7 @@ class NativeMqttConnection:
             accepted = args[3] == 0
             if accepted:
                 self._connections += 1
-                self._last_state = self._loop.time()
+                self._last_state = time.monotonic()
                 self._refresh_on_ack = False
                 self._topic = None
                 self._mid = None
@@ -188,9 +195,9 @@ class NativeMqttConnection:
                         await acknowledged.wait()
                     if not accepted:
                         raise ConnectionError("MQTT connection was not accepted")
-                    connected_at = self._loop.time()
+                    connected_at = time.monotonic()
                     await self._monitor(client, disconnected)
-                    if self._loop.time() - connected_at >= MQTT_RECOVERY_SECONDS:
+                    if time.monotonic() - connected_at >= MQTT_RECOVERY_SECONDS:
                         delay = 1
                 except OSError as error:
                     _LOGGER.debug(

@@ -853,3 +853,16 @@ def test_readable_anti_theft_flags_stay_unavailable_until_record_is_writable():
     )
     alarm.coordinator.device_settings["available"] = True
     assert alarm.available
+
+
+def test_unknown_pin_slot_survives_unrelated_alarm_write_and_readback():
+    raw = [0, 1, 0, "007", None]
+    decoded = device_settings.decode_device_settings({"ATA": raw})
+    assert "pin_check_before_power_off_enabled" not in decoded
+    assert decoded["anti_theft_settings_raw"] == raw
+    request = device_settings.build_anti_theft_settings_request(
+        decoded["anti_theft_settings_raw"], lift_alarm_enabled=True,
+    )
+    assert request["d"]["value"] == [1, 1, 0, "007", None]
+    changed = device_settings.decode_device_settings({"ATA": [1, 1, 0, 7, None]})
+    assert changed["anti_theft_settings_raw"] != request["d"]["value"]

@@ -115,9 +115,9 @@ def decode_anti_theft_settings(
         return None
     if len(record) > ANTI_THEFT_PIN_CHECK_INDEX:
         try:
-            record[ANTI_THEFT_PIN_CHECK_INDEX] = _integer(
-                record[ANTI_THEFT_PIN_CHECK_INDEX]
-            )
+            pin = _integer(record[ANTI_THEFT_PIN_CHECK_INDEX])
+            if _flag(pin):
+                record[ANTI_THEFT_PIN_CHECK_INDEX] = pin
         except ValueError:
             pass  # An empty optional slot does not advertise PIN control.
     supported_settings = [
@@ -286,7 +286,7 @@ def build_rain_protection_request(
 
 
 def build_anti_theft_settings_request(
-    current_record: Sequence[int],
+    current_record: Sequence[object],
     *,
     lift_alarm_enabled: bool | None = None,
     off_map_alarm_enabled: bool | None = None,
