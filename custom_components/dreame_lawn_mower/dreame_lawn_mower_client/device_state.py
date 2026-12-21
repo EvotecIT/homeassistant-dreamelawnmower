@@ -227,6 +227,7 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
 
     def _message_plan(
         self, message: dict[str, Any], *, mqtt_received_monotonic: float | None = None,
+        on_state: Callable[[], None] | None = None,
     ) -> Generator[DevicePlanEffect, Any, None]:
         """Apply message state before I/O; notify after its maps are applied."""
         if not self._ready:
@@ -271,6 +272,7 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                             param,
                             matched_property,
                             mqtt_received_monotonic=mqtt_received_monotonic,
+                            on_state=on_state,
                         )
                         or external_realtime_changed
                     )
@@ -532,6 +534,7 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
         property_enum: DreameMowerProperty | None,
         *,
         mqtt_received_monotonic: float | None = None,
+        on_state: Callable[[], None] | None = None,
     ) -> bool:
         """Store an MQTT property and report relevant external state changes."""
         siid = payload.get("siid")
@@ -621,9 +624,11 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                     else received_at
                 )
             entry["active_session_started_at"] = active_session_started_at
+        self.realtime_properties[key] = entry
         if meaningful_state_update(key, payload.get("code"), value):
             self._last_state_refresh = time.monotonic()
-        self.realtime_properties[key] = entry
+            if on_state is not None:
+                on_state()
         switch_changed = is_map_switch_announcement(key, value) and (
             key == "1.50" or changed_at != previous_changed_at
         )

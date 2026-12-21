@@ -230,7 +230,13 @@ def plan_anti_theft_settings(
     response = (yield WriteDeviceSettings(request))
     _ensure_app_write_succeeded(response, operation="Anti-theft settings update")
     refreshed: dict[str, Any] = (yield ReadDeviceSettings(False))
-    if refreshed.get("anti_theft_settings_raw") != request["d"]["value"]:
+    actual = refreshed.get("anti_theft_settings_raw")
+    expected = request["d"]["value"]
+    # Python considers True, 1 and 1.0 equal. Firmware extension types matter.
+    if not isinstance(actual, list) or actual != expected or any(
+        type(left) is not type(right)
+        for left, right in zip(actual, expected, strict=True)
+    ):
         raise DreameLawnMowerCommandRejectedError(
             "The mower acknowledged the anti-theft update but CFG did not "
             "confirm the requested values."

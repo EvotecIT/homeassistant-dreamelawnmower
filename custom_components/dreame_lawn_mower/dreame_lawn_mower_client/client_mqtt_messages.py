@@ -11,7 +11,6 @@ from collections.abc import Callable, Generator
 from threading import Lock
 from typing import TYPE_CHECKING, Any
 
-from .app_protocol import meaningful_state_update
 from .client_device_actions import async_run_device_plan
 from .client_state_reads import async_read_device_state
 from .device_action_plan import DevicePlanEffect
@@ -175,9 +174,24 @@ class NativeMqttMessages:
                         current_message: dict[str, Any] = message,
                         message_received_at: float | None = received_at,
                     ) -> Generator[DevicePlanEffect, Any]:
+                        owner = getattr(
+                            self._protocol, "_native_mqtt_connection", None,
+                        )
+
+                        def record_state() -> None:
+                            # Report acceptance before map I/O can fail or a poll
+                            # can replace the cached heartbeat.
+                            if owner is not None and message_received_at is not None:
+                                owner.received(
+                                    received_at=message_received_at, state=True,
+                                )
+
+                        if owner is not None and message_received_at is not None:
+                            owner.received(received_at=message_received_at, state=False)
                         return device._message_plan(
                             current_message,
                             mqtt_received_monotonic=message_received_at,
+                            on_state=record_state,
                         )
 
                     def require_device(
@@ -191,16 +205,6 @@ class NativeMqttMessages:
                         message_plan,
                         require_device=require_device,
                     )
-                    owner = self._protocol._native_mqtt_connection
-                    if owner is not None and self._active() and received_at is not None:
-                        owner.received(received_at=received_at, state=any(
-                            (entry := self._device.realtime_properties.get(key, {}))
-                            .get("mqtt_received_monotonic") == received_at
-                            and meaningful_state_update(
-                                key, entry.get("code"), entry.get("value"),
-                            )
-                            for key in ("1.1", "2.1")
-                        ))
                 except Exception as error:
                     _LOGGER.warning(
                         "MQTT message application failed (%s)", type(error).__name__

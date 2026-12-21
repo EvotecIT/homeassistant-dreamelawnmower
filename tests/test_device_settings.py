@@ -462,6 +462,19 @@ def test_anti_theft_write_rejects_acknowledged_but_ignored_update() -> None:
         client._sync_set_anti_theft_settings(lift_alarm_enabled=True)
 
 
+@pytest.mark.parametrize("changed", [True, 1.0])
+def test_anti_theft_readback_requires_extension_type(changed) -> None:
+    client = _client()
+    responses = iter([
+        _cfg(anti_theft=[0, 0, 0, None, 1]),
+        {"m": "r", "r": 0, "d": {}},
+        _cfg(anti_theft=[1, 0, 0, None, changed]),
+    ])
+    client._sync_call_app_action = lambda *args, **kwargs: next(responses)
+    with pytest.raises(DreameLawnMowerCommandRejectedError, match="did not confirm"):
+        client._sync_set_anti_theft_settings(lift_alarm_enabled=True)
+
+
 def test_weather_probe_updates_canonical_device_settings_cache() -> None:
     payload = {
         "source": "app_action_weather_protection",
