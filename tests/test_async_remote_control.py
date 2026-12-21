@@ -652,8 +652,8 @@ def test_state_lock_wait_is_cancellable_before_holder_releases(monkeypatch, kind
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("explicit_stop", [True, False])
-def test_stop_preempts_slow_drive_preview(monkeypatch, explicit_stop):
+@pytest.mark.parametrize("control", ["stop", "zero", "pause", "cancel"])
+def test_controls_preempt_slow_drive_preview(monkeypatch, control):
     async def scenario():
         async with ClientSession() as session:
             client = client_for(session)
@@ -676,9 +676,21 @@ def test_stop_preempts_slow_drive_preview(monkeypatch, explicit_stop):
             )
             preview = asyncio.create_task(client.async_remote_control_preflight())
             await asyncio.wait_for(reading.wait(), 2)
-            stop = (client.async_remote_control_stop() if explicit_stop
-                    else client.async_remote_control_move_step(rotation=0, velocity=0))
-            assert await asyncio.wait_for(stop, 2) == "stopped"
+            async def interrupt():
+                assert released.is_set()
+                return True
+
+            monkeypatch.setattr(client, "_async_pause_mowing", interrupt)
+            monkeypatch.setattr(client, "_async_cancel_current_task", interrupt)
+            command = {
+                "stop": client.async_remote_control_stop,
+                "zero": client.async_remote_control_move_step,
+                "pause": client.async_pause,
+                "cancel": client.async_cancel_current_task,
+            }[control]
+            result = await asyncio.wait_for(command(), 2)
+            assert result == {"stop": "stopped", "zero": "stopped",
+                              "pause": None, "cancel": True}[control]
             with pytest.raises(DreameLawnMowerConnectionError, match="interrupted"):
                 await preview
             assert not client._task_control_gate.locked()

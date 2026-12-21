@@ -560,7 +560,6 @@ class DreameLawnMowerClient(
         self._cloud_read_tasks: set[asyncio.Task[Any]] = set()
         self._native_updates: _NativeDeviceUpdates | None = None
         self._drive_preview: asyncio.Task[dict[str, Any]] | None = None
-        self._drive_stops_pending = 0
         self.last_drive_check: dict[str, Any] | None = None
         self._native_mqtt_connection: _NativeMqttConnection | None = None
         self._device: Any | None = None
@@ -1693,8 +1692,9 @@ class DreameLawnMowerClient(
 
     async def async_remote_control_preflight(self) -> dict[str, Any]:
         """Keep the check cancellable before it enters task or RPC admission."""
-        if self._drive_stops_pending or self._drive_preview is not None:
-            raise DreameLawnMowerConnectionError("Drive check or stop in progress.")
+        if (self._drive_preview is not None or self._task_control_gate.locked()
+                or self._task_control_admission_gate.locked()):
+            raise DreameLawnMowerConnectionError("Drive check or control in progress.")
         preview = asyncio.create_task(self._run_drive_preview())
         self._drive_preview = preview
         try:
@@ -1704,7 +1704,7 @@ class DreameLawnMowerClient(
             if self._drive_preview is preview or (caller and caller.cancelling()):
                 raise
             raise DreameLawnMowerConnectionError(
-                "Drive check interrupted by a stop request."
+                "Drive check interrupted by a mower control."
             ) from None
         finally:
             if self._drive_preview is preview:
@@ -1720,6 +1720,7 @@ class DreameLawnMowerClient(
         )
         return result
 
+    @_serialized_task_control
     async def async_remote_control_move_step(
         self,
         *,
@@ -1733,23 +1734,6 @@ class DreameLawnMowerClient(
         added only after the command shape is validated on real hardware.
         """
         _validate_remote_control_step(rotation=rotation, velocity=velocity)
-        if rotation or velocity:
-            return await self._run_drive_step(rotation, velocity, prompt)
-        # Cancel only the standalone read. Movement and stop commands retain
-        # their normal serialization, including the RPC ownership checks.
-        self._drive_stops_pending += 1
-        try:
-            preview, self._drive_preview = self._drive_preview, None
-            if preview is not None:
-                preview.cancel()
-            return await self._run_drive_step(rotation, velocity, prompt)
-        finally:
-            self._drive_stops_pending -= 1
-
-    @_serialized_task_control
-    async def _run_drive_step(
-        self, rotation: int, velocity: int, prompt: bool | None,
-    ) -> Any:
         from .client_remote_control import async_remote_control_step
 
         return await async_remote_control_step(self, rotation, velocity, prompt)

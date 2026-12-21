@@ -80,6 +80,13 @@ def _ordered_task_control[**Parameters, Result](
         *args: Parameters.args,
         **kwargs: Parameters.kwargs,
     ) -> Result:
+        # A standalone readiness check owns no movement. Let any operator
+        # control interrupt its read before waiting for admission, while
+        # keeping all actual controls serialized in their original order.
+        preview = getattr(client, "_drive_preview", None)
+        if preview is not None and preview is not asyncio.current_task():
+            client._drive_preview = None
+            preview.cancel()
         unbound_map = map_scoped and kwargs.get("expected_map_index") is None
         queued_without_map = unbound_map and (
             client._task_control_admission_gate.locked()
