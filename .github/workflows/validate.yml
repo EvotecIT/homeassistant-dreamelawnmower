@@ -25,16 +25,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Keep habluetooth aligned with each Home Assistant Bluetooth manifest.
         include:
           - python: "3.13"
             home-assistant: "2025.1"
             test-plugin: "0.13.201"
+            habluetooth: "3.6.0"
           - python: "3.13"
             home-assistant: "2026.2"
             test-plugin: "0.13.316"
+            habluetooth: "5.8.0"
           - python: "3.14"
             home-assistant: "2026.9"
             test-plugin: "0.13.367"
+            habluetooth: "6.26.11"
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -51,7 +55,9 @@ jobs:
           if [[ "${{ matrix.home-assistant }}" == "2025.1" ]]; then
             constraints=(--constraint .github/ha-minimum-test-constraints.txt)
           fi
-          python -m pip install "${constraints[@]}" -e .[test] "pytest-homeassistant-custom-component==${{ matrix.test-plugin }}"
+          python -m pip install "${constraints[@]}" -e .[test] \
+            "pytest-homeassistant-custom-component==${{ matrix.test-plugin }}" \
+            "habluetooth==${{ matrix.habluetooth }}"
 
       - name: Ruff
         run: ruff check .
