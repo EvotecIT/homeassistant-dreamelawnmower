@@ -17,6 +17,46 @@ from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
 from .test_async_cloud_session import server
 
 
+@pytest.mark.parametrize("mode", ["explicit", "environment", "redirect"])
+def test_xp2p_qualification_requires_local_response(monkeypatch, mode):
+    async def run():
+        seen = []
+
+        async def proxy(request):
+            seen.append("proxy")
+            return web.Response(body=b"FLV")
+
+        async def origin(request):
+            seen.append("runtime")
+            if mode == "redirect":
+                return web.Response(status=302, headers={"Location": address})
+            return web.Response(status=503)
+
+        async with (
+            server(monkeypatch, proxy) as address,
+            server(monkeypatch, origin) as destination,
+            ClientSession(
+                proxy=address if mode == "explicit" else None,
+                trust_env=mode == "environment",
+            ) as borrowed,
+        ):
+            monkeypatch.setenv("http_proxy", address)
+            monkeypatch.setenv("no_proxy", "")
+            monkeypatch.setenv("NO_PROXY", "")
+            monkeypatch.setattr(
+                video_stream_helpers, "async_get_clientsession", lambda _: borrowed,
+            )
+            monkeypatch.setattr(video_stream_helpers, "_STREAM_HEALTH_ATTEMPTS", 1)
+            result = await video_stream_helpers.async_probe_stream_health_and_route(
+                None, SimpleNamespace(),
+                SimpleNamespace(stream_url=destination + "/probe.flv"),
+            )
+            assert seen == ["runtime"]
+            assert not result.flv_header_present
+
+    asyncio.run(run())
+
+
 def test_stream_redirect_drops_proxy_credentials_on_direct_route(monkeypatch):
     async def run():
         async def origin(request):

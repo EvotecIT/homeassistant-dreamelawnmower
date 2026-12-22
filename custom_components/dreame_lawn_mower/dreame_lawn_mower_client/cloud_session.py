@@ -756,6 +756,10 @@ class DreameCloudSession:
                 origin = session.headers.copy()
                 origin.update(request_headers)
                 request_headers = dict(origin)
+                # aiohttp 3.11 has no client middleware option. On newer
+                # versions, preserve caller policy even on guarded sends.
+                middleware = getattr(session, "_middlewares", ())
+                options = {"middlewares": middleware} if middleware else {}
                 session = await stack.enter_async_context(ClientSession(
                     connector=session.connector,
                     connector_owner=False,
@@ -763,6 +767,7 @@ class DreameCloudSession:
                     skip_auto_headers=session.skip_auto_headers,
                     trust_env=False,
                     trace_configs=traces,
+                    **options,
                 ))
             response = await stack.enter_async_context(session.request(
                 http_method,

@@ -848,6 +848,36 @@ def test_incompatible_borrowed_session_is_rejected_before_http(
     asyncio.run(scenario())
 
 
+def test_isolated_cloud_session_honors_borrowed_middleware(monkeypatch):
+    if not hasattr(aiohttp, "ClientMiddlewareType"):
+        pytest.skip("aiohttp predates client middleware")
+
+    async def run():
+        events = []
+
+        async def deny(request, handler):
+            events.append("denied")
+            raise RuntimeError("blocked by caller")
+
+        async def origin(request):
+            events.append("sent")
+            return web.json_response({}, status=401)
+
+        monkeypatch.setenv("no_proxy", "127.0.0.1")
+        async with (
+            server(monkeypatch, origin),
+            ClientSession(trust_env=True, middlewares=(deny,)) as session,
+        ):
+            with pytest.raises(RuntimeError, match="blocked by caller"):
+                await DreameLawnMowerClient.async_discover_devices(
+                    **OPTIONS, session=session,
+                )
+            assert events == ["denied"]
+            assert not session.closed
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("explicit", [False, True])
 def test_proxy_precedence_and_vendor_auth(monkeypatch, tmp_path, explicit):
     strings = cloud_strings("dreame")

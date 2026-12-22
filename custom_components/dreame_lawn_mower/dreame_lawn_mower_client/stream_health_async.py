@@ -56,6 +56,7 @@ async def async_probe_stream_url(
     timeout: float = 3.0,
     read_bytes: int = 16,
     attempts: int = 1,
+    local_runtime: bool = False,
     retry_interval: float = 0.25,
     on_stream_open: Callable[[], Awaitable[None]] | None = None,
 ) -> DreameLawnMowerStreamUrlProbeResult:
@@ -93,8 +94,16 @@ async def async_probe_stream_url(
             response = None
             try:
                 async with asyncio.timeout(max(timeout, 0.1)):
-                    response = await _open_stream(session, probe_session, stream_url)
-                    if response.status >= 400:
+                    if local_runtime:
+                        # Only the XP2P endpoint itself can qualify this route.
+                        response = await probe_session.get(
+                            stream_url, allow_redirects=False,
+                        )
+                    else:
+                        response = await _open_stream(
+                            session, probe_session, stream_url,
+                        )
+                    if response.status >= (300 if local_runtime else 400):
                         result = DreameLawnMowerStreamUrlProbeResult(
                             available=False,
                             error_category="http_error",
