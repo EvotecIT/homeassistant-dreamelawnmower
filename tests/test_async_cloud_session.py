@@ -900,8 +900,9 @@ def test_default_proxy_header_never_reaches_direct_cloud_origin(monkeypatch):
     asyncio.run(run())
 
 
-def test_isolated_cloud_session_honors_borrowed_middleware(monkeypatch):
-    if not hasattr(aiohttp, "ClientMiddlewareType"):
+@pytest.mark.parametrize("policy", ["middleware", "request_class"])
+def test_isolated_cloud_session_honors_borrowed_policy(monkeypatch, policy):
+    if policy == "middleware" and not hasattr(aiohttp, "ClientMiddlewareType"):
         pytest.skip("aiohttp predates client middleware")
 
     async def run():
@@ -911,6 +912,16 @@ def test_isolated_cloud_session_honors_borrowed_middleware(monkeypatch):
             events.append("denied")
             raise RuntimeError("blocked by caller")
 
+        class DeniedRequest(aiohttp.ClientRequest):
+            def __init__(self, *args, **kwargs):
+                events.append("denied")
+                raise RuntimeError("blocked by caller")
+
+        options = (
+            {"middlewares": (deny,)}
+            if policy == "middleware" else {"request_class": DeniedRequest}
+        )
+
         async def origin(request):
             events.append("sent")
             return web.json_response({}, status=401)
@@ -918,7 +929,7 @@ def test_isolated_cloud_session_honors_borrowed_middleware(monkeypatch):
         monkeypatch.setenv("no_proxy", "127.0.0.1")
         async with (
             server(monkeypatch, origin),
-            ClientSession(trust_env=True, middlewares=(deny,)) as session,
+            ClientSession(trust_env=True, **options) as session,
         ):
             with pytest.raises(RuntimeError, match="blocked by caller"):
                 await DreameLawnMowerClient.async_discover_devices(

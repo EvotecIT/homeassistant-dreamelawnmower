@@ -767,6 +767,8 @@ class DreameCloudSession:
                 session = await stack.enter_async_context(ClientSession(
                     connector=session.connector,
                     connector_owner=False,
+                    request_class=session._request_class,
+                    response_class=session._response_class,
                     cookie_jar=session.cookie_jar,
                     skip_auto_headers=session.skip_auto_headers,
                     trust_env=False,
