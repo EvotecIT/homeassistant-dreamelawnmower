@@ -726,9 +726,11 @@ class DreameCloudSession:
         request_headers["Accept-Encoding"] = "gzip, deflate"
         # Keep the vendor Authorization header exactly as supplied. Resolve the
         # proxy separately so netrc cannot override origin credentials.
+        proxy_default = self._session.headers.get("Proxy-Authorization")
         async with asyncio.timeout(self._remaining(deadline)):
             proxy, proxy_headers = await request_proxy(
                 self._session, url, request_headers,
+                default_proxy_authorization=proxy_default,
             )
         remaining = self._remaining(deadline)
         if self._session.closed:
@@ -749,11 +751,13 @@ class DreameCloudSession:
                 trace.on_request_headers_sent.append(guard_send)
                 traces.append(trace)
             if (on_send is not None or session.trust_env or proxy is not None
+                    or proxy_default is not None
                     or getattr(session, "auth", None) is not None):
                 # Share the pool and cookies, never the caller's default auth.
                 # Session defaults also populate proxy headers in aiohttp, so
                 # apply them only to the origin request.
                 origin = session.headers.copy()
+                origin.popall("Proxy-Authorization", None)
                 origin.update(request_headers)
                 request_headers = dict(origin)
                 # aiohttp 3.11 has no client middleware option. On newer

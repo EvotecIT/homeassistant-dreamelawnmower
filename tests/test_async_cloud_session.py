@@ -848,6 +848,58 @@ def test_incompatible_borrowed_session_is_rejected_before_http(
     asyncio.run(scenario())
 
 
+def test_default_proxy_header_authenticates_cloud_connect(monkeypatch):
+    async def run():
+        requests = []
+
+        async def proxy(reader, writer):
+            requests.append(await reader.readuntil(b"\r\n\r\n"))
+            writer.write(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
+            await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+
+        monkeypatch.setattr(
+            DreameCloudSession, "_base_url", property(lambda _: "https://cloud.invalid"),
+        )
+        async with await asyncio.start_server(proxy, "127.0.0.1", 0) as listener:
+            port = listener.sockets[0].getsockname()[1]
+            async with ClientSession(
+                proxy=f"http://127.0.0.1:{port}",
+                headers={"proxy-authorization": "Bearer proxy-only"},
+            ) as session:
+                with pytest.raises(DreameLawnMowerConnectionError):
+                    await DreameCloudSession(session, **OPTIONS).async_login()
+        assert requests
+        for request in requests:
+            assert request.startswith(b"CONNECT cloud.invalid:443 ")
+            assert b"\r\nproxy-authorization: bearer proxy-only\r\n" in request.lower()
+            assert b"\r\nauthorization:" not in request.lower()
+
+    asyncio.run(run())
+
+
+def test_default_proxy_header_never_reaches_direct_cloud_origin(monkeypatch):
+    async def run():
+        seen = []
+
+        async def handler(request):
+            seen.append(request.headers.get("Proxy-Authorization"))
+            return web.json_response(login_response(cloud_strings("dreame")))
+
+        async with (
+            server(monkeypatch, handler),
+            ClientSession(
+                headers={"proxy-authorization": "Bearer proxy-only"},
+            ) as session,
+        ):
+            await DreameCloudSession(session, **OPTIONS).async_login()
+            assert seen == [None]
+            assert session.headers["Proxy-Authorization"] == "Bearer proxy-only"
+
+    asyncio.run(run())
+
+
 def test_isolated_cloud_session_honors_borrowed_middleware(monkeypatch):
     if not hasattr(aiohttp, "ClientMiddlewareType"):
         pytest.skip("aiohttp predates client middleware")
