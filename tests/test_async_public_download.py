@@ -254,7 +254,8 @@ def test_native_key_definition_keeps_discovery_and_result_contract(monkeypatch, 
     asyncio.run(scenario())
 
 
-def test_download_honors_environment_proxy_without_origin_credentials(monkeypatch):
+@pytest.mark.parametrize("explicit", [False, True])
+def test_download_honors_proxy_without_origin_credentials(monkeypatch, explicit):
     seen = []
 
     async def handler(request):
@@ -268,7 +269,13 @@ def test_download_honors_environment_proxy_without_origin_credentials(monkeypatc
             monkeypatch.setenv("http_proxy", proxy.replace("http://", "http://proxy:pw@"))
             monkeypatch.setenv("no_proxy", "")
             monkeypatch.setenv("NO_PROXY", "")
-            async with ClientSession(trust_env=True) as session:
+            headers = {"Authorization": "private", "Cookie": "private=1"}
+            if explicit:
+                headers["Proxy-Authorization"] = "Basic cHJveHk6cHc="
+            async with ClientSession(
+                proxy=proxy if explicit else None, trust_env=not explicit,
+                headers=headers,
+            ) as session:
                 assert await public_download.async_download_public_file(
                     session, "http://download.example.invalid/file",
                     deadline=time.monotonic() + 5,

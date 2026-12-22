@@ -730,7 +730,7 @@ class DreameCloudSession:
         async with asyncio.timeout(self._remaining(deadline)):
             proxy, proxy_headers = await request_proxy(
                 self._session, url, request_headers,
-                default_proxy_authorization=proxy_default,
+                environment_proxy_authorization=proxy_default,
             )
         remaining = self._remaining(deadline)
         if self._session.closed:

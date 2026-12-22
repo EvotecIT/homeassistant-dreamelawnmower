@@ -132,7 +132,8 @@ def test_async_config_cancellation_is_not_sdk_fallback(monkeypatch):
     asyncio.run(run())
 
 
-def test_async_config_honors_proxy_without_origin_credentials(monkeypatch):
+@pytest.mark.parametrize("explicit", [False, True])
+def test_async_config_honors_proxy_without_origin_credentials(monkeypatch, explicit):
     seen = []
 
     async def handler(request):
@@ -160,9 +161,12 @@ def test_async_config_honors_proxy_without_origin_credentials(monkeypatch):
                 "TENCENT_XP2P_APP_API",
                 "http://config.example.invalid/config",
             )
+            headers = {"Authorization": "private", "Cookie": "private=1"}
+            if explicit:
+                headers["Proxy-Authorization"] = "Basic cHJveHk6cHc="
             async with ClientSession(
-                trust_env=True,
-                headers={"Authorization": "private", "Cookie": "private=1"},
+                proxy=proxy if explicit else None, trust_env=not explicit,
+                headers=headers,
             ) as session:
                 result = await xp2p_config.async_fetch_xp2p_device_config(
                     _inputs(), session=session

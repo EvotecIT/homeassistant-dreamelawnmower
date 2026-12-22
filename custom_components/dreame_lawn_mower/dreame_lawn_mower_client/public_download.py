@@ -81,7 +81,7 @@ def _environment_proxy(url: str) -> tuple[str | None, str | None]:
 
 async def request_proxy(
     session: ClientSession, url: str, headers: dict[str, str],
-    *, default_proxy_authorization: str | None = None,
+    *, environment_proxy_authorization: str | None = None,
 ) -> tuple[str | None, dict[str, str] | None]:
     """Route one hop. Pass fresh headers and disable automatic redirects."""
     # aiohttp 3.x exposes no public getter for a session's proxy defaults.
@@ -92,12 +92,17 @@ async def request_proxy(
     if configured is not None:
         address, embedded = strip_auth_from_url(URL(configured))
         auth = getattr(session, "_default_proxy_auth", None) or embedded
-        proxy, credentials = str(address), auth.encode() if auth else None
+        proxy = str(address)
+        # A session header belongs to its configured proxy, never the origin.
+        # Do not forward it to a different environment proxy on a download.
+        credentials = (
+            auth.encode() if auth else session.headers.get("Proxy-Authorization")
+        )
     elif session.trust_env:
         proxy, credentials = await asyncio.to_thread(_environment_proxy, url)
+        credentials = credentials or environment_proxy_authorization
     else:
         return None, None
-    credentials = credentials or default_proxy_authorization
     if not proxy or not credentials:
         return proxy, None
     if urlsplit(url).scheme == "http":
