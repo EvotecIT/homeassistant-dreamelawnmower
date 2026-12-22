@@ -52,6 +52,15 @@ include = [
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = [
+  "error::DeprecationWarning:custom_components[.]dreame_lawn_mower([.]|$)",
+  "error::DeprecationWarning:dreame_lawn_mower_client([.]|$)",
+  "error::DeprecationWarning:_dreame_lawn_mower_client_internal([.]|$)",
+  "error::DeprecationWarning:tests([.]|$)",
+  # AsyncExitStack can be the reported caller for aiohttp request warnings.
+  "error:The '(proxy_)?auth' parameter is deprecated:DeprecationWarning:contextlib",
+]
 testpaths = ["tests"]
 addopts = "-q"
 

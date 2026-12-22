@@ -92,12 +92,8 @@ separately. No integration or bundled-client module is excluded from strict
 checking. The two inline exceptions identify Home Assistant's unannotated
 storage callback and the native QuickJS import, which supplies no type stubs.
 
-The Home Assistant config-flow tests may require a fuller HA test environment.
-When using the lighter local setup, the common broad suite is:
-
-```bash
-pytest tests --ignore=tests/components/dreame_lawn_mower/test_config_flow.py
-```
+For the standalone and Home Assistant suites, follow the
+[CI test commands](quality.md#reproducing-the-ci-checks).
 
 ## Live Probe Safety
 
@@ -200,12 +196,8 @@ and add contract tests for both the useful evidence and its redaction.
 
 ## Before Committing
 
-Run at least:
-
-```bash
-pytest tests/test_python_package.py tests/test_ha_compatibility.py
-pytest tests --ignore=tests/components/dreame_lawn_mower/test_config_flow.py
-```
+Run the [CI checks](quality.md#reproducing-the-ci-checks). They include the
+package and Home Assistant compatibility tests.
 
 For changes touching protocol helpers, add focused tests around the exact
 payload shape before relying on live hardware behavior.
