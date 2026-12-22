@@ -419,7 +419,7 @@ class DreameMowerDreameHomeCloudProtocol:
         self._reconnect_timer_cancel()
         if self._client_connecting and self._client_connected:
             self._client_connected = False
-            _LOGGER.warn("Device client reconnect failed! Retrying...")
+            _LOGGER.warning("Device client reconnect failed! Retrying...")
 
     def _set_client_key(self) -> bool:
         client = self._client
@@ -435,9 +435,12 @@ class DreameMowerDreameHomeCloudProtocol:
     def _on_client_connect(
         client: mqtt_client.Client,
         self: DreameMowerDreameHomeCloudProtocol,
-        flags: dict[str, int],
-        rc: int,
+        flags: object,
+        rc: object,
+        properties: object = None,
     ) -> None:
+        # Paho 2 maps MQTT 3 CONNACK values to MQTT 5 reason codes.
+        rc = getattr(rc, "value", rc)
         strings = self._protocol_strings()
         if self._shutdown_is_requested():
             return
@@ -458,9 +461,9 @@ class DreameMowerDreameHomeCloudProtocol:
                 except:
                     pass
         else:
-            _LOGGER.warn("Device client connection failed: %s", rc)
+            _LOGGER.warning("Device client connection failed: %s", rc)
             self._client_connected = False
-            if not self._set_client_key() and rc in (4, 5):
+            if not self._set_client_key() and rc in (4, 5, 134, 135):
                 # MQTT 3 CONNACK authentication rejection is reported here,
                 # including revoked tokens that have not reached their expiry.
                 if self._native_authentication_request is not None:
@@ -470,8 +473,12 @@ class DreameMowerDreameHomeCloudProtocol:
 
     @staticmethod
     def _on_client_disconnect(
-        client: mqtt_client.Client, self: DreameMowerDreameHomeCloudProtocol, rc: int
+        client: mqtt_client.Client, self: DreameMowerDreameHomeCloudProtocol,
+        flags_or_rc: object, reason_code: object = None, properties: object = None,
     ) -> None:
+        # Paho 1 passes an integer directly, v2 inserts disconnect flags.
+        rc = (flags_or_rc if reason_code is None
+              else getattr(reason_code, "value", reason_code))
         if getattr(self, "_shutdown_requested", False):
             self._reconnect_timer_cancel()
             self._client_connected = False
@@ -484,7 +491,7 @@ class DreameMowerDreameHomeCloudProtocol:
             self._client_connected = False
             self._client_connecting = True
         if rc != 0 and not self._set_client_key():
-            if rc == 5 and self._key_expire:
+            if rc in (5, 135) and self._key_expire:
                 if self._native_authentication_request is not None:
                     self._native_authentication_request()
                 else:
@@ -594,7 +601,7 @@ class DreameMowerDreameHomeCloudProtocol:
                         "userdata": self,
                     }
                     if hasattr(mqtt_client, "CallbackAPIVersion"):
-                        client_options["callback_api_version"] = mqtt_client.CallbackAPIVersion.VERSION1
+                        client_options["callback_api_version"] = mqtt_client.CallbackAPIVersion.VERSION2
                     self._client = mqtt_client.Client(**client_options)
                     self._client.on_connect = DreameMowerDreameHomeCloudProtocol._on_client_connect
                     self._client.on_disconnect = DreameMowerDreameHomeCloudProtocol._on_client_disconnect
@@ -1502,7 +1509,7 @@ class DreameMowerDreameHomeCloudProtocol:
                             deadline=deadline,
                         )
             else:
-                _LOGGER.warn(
+                _LOGGER.warning(
                     "Execute api call failed with response: %s",
                     _app_action_response_log_value(
                         _cloud_request_log_value(url, response_text),
@@ -1621,7 +1628,7 @@ class DreameMowerDreameHomeCloudProtocol:
                 _LOGGER.debug("Execute get request failed: Token Expired")
                 self.login()
             else:
-                _LOGGER.warn(
+                _LOGGER.warning(
                     "Execute get request failed with response: %s", response.text)
 
         if self._fail_count == 5:

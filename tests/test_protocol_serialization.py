@@ -115,7 +115,10 @@ def test_real_mqtt_connections_release_network_threads_on_shutdown(
                 connected = asyncio.Event()
                 subscribed = asyncio.Event()
                 connection_lost = asyncio.Event()
-                client = mqtt.Client()
+                client = (
+                    mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+                    if hasattr(mqtt, "CallbackAPIVersion") else mqtt.Client()
+                )
 
                 mower = Mock(_closing=False)
                 owner = (

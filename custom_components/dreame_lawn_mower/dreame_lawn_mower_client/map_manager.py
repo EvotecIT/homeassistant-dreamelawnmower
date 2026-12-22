@@ -255,14 +255,14 @@ class DreameMapMowerMapManager:
             self._map_data_changed()
 
         if map_data_result is None:
-            _LOGGER.warn("Getting map_data from cloud failed")
+            _LOGGER.warning("Getting map_data from cloud failed")
             map_data_result = []
 
         object_name_result = self._protocol.cloud.get_device_property(
             DIID(DreameMowerProperty.OBJECT_NAME), 1, self._latest_object_name_time
         )
         if object_name_result is None:
-            _LOGGER.warn("Getting object_name from cloud failed")
+            _LOGGER.warning("Getting object_name from cloud failed")
 
         partial_map_data: list[MapDataPartial] = []
         if len(map_data_result):
