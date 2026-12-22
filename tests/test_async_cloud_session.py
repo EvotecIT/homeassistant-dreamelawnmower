@@ -7,6 +7,7 @@ import gzip
 import json
 from contextlib import asynccontextmanager
 
+import aiohttp
 import pytest
 from aiohttp import BasicAuth, ClientSession, web
 
@@ -791,11 +792,17 @@ def test_borrowed_default_auth_is_overridden_without_mutating_session(
         return web.json_response({"code": 0, "data": []})
 
     async def scenario():
-        default_auth = BasicAuth("unrelated-user", "unrelated-password")
-        async with (
-            server(monkeypatch, handler),
-            ClientSession(auth=default_auth) as session,
-        ):
+        # Exercise callers still using the legacy session default. Only its
+        # construction is expected to warn, never our requests.
+        if hasattr(aiohttp, "encode_basic_auth"):
+            with pytest.warns(DeprecationWarning, match="BasicAuth is deprecated"):
+                default_auth = BasicAuth("unrelated-user", "unrelated-password")
+            with pytest.warns(DeprecationWarning, match="'auth' parameter"):
+                borrowed = ClientSession(auth=default_auth)
+        else:
+            default_auth = BasicAuth("unrelated-user", "unrelated-password")
+            borrowed = ClientSession(auth=default_auth)
+        async with borrowed as session, server(monkeypatch, handler):
             assert await DreameLawnMowerClient.async_discover_devices(
                 **{**OPTIONS, "account_type": account_type}, session=session
             ) == []
@@ -841,7 +848,8 @@ def test_incompatible_borrowed_session_is_rejected_before_http(
     asyncio.run(scenario())
 
 
-def test_owned_session_uses_environment_proxy_and_vendor_auth(monkeypatch, tmp_path):
+@pytest.mark.parametrize("explicit", [False, True])
+def test_proxy_precedence_and_vendor_auth(monkeypatch, tmp_path, explicit):
     strings = cloud_strings("dreame")
     expected = cloud_headers(strings, "eu", None)["Authorization"]
     seen = []
@@ -855,6 +863,7 @@ def test_owned_session_uses_environment_proxy_and_vendor_auth(monkeypatch, tmp_p
         monkeypatch.setenv(name, "")
 
     async def handler(request):
+        assert request.headers.get("Proxy-Authorization") == "Basic cHJveHk6cHc="
         seen.append((request.host, request.headers.get("Authorization") == expected))
         if request.path == strings[17]:
             return web.json_response(login_response(strings))
@@ -862,13 +871,22 @@ def test_owned_session_uses_environment_proxy_and_vendor_auth(monkeypatch, tmp_p
 
     async def scenario():
         async with server(monkeypatch, handler) as proxy_url:
+            proxy = proxy_url.replace("http://", "http://proxy:pw@")
             for name in ("HTTP_PROXY", "http_proxy"):
-                monkeypatch.setenv(name, proxy_url)
+                monkeypatch.setenv(name, "http://127.0.0.1:1" if explicit else proxy)
             monkeypatch.setattr(
                 DreameCloudSession, "_base_url",
                 property(lambda _: "http://127.0.0.2:1"),
             )
-            assert await DreameLawnMowerClient.async_discover_devices(**OPTIONS) == []
+            if explicit:
+                async with ClientSession(proxy=proxy, trust_env=True) as borrowed:
+                    assert await DreameLawnMowerClient.async_discover_devices(
+                        **OPTIONS, session=borrowed,
+                    ) == []
+                    assert not borrowed.closed
+            else:
+                devices = await DreameLawnMowerClient.async_discover_devices(**OPTIONS)
+                assert devices == []
 
     asyncio.run(scenario())
     assert seen == [("127.0.0.2", True), ("127.0.0.2", True)]

@@ -7,7 +7,7 @@ import threading
 from types import SimpleNamespace
 
 import pytest
-from aiohttp import BasicAuth, ClientSession, web
+from aiohttp import ClientSession, web
 
 from custom_components.dreame_lawn_mower import video_stream_helpers
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
@@ -15,6 +15,34 @@ from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
 )
 
 from .test_async_cloud_session import server
+
+
+def test_stream_redirect_drops_proxy_credentials_on_direct_route(monkeypatch):
+    async def run():
+        async def origin(request):
+            assert "Proxy-Authorization" not in request.headers
+            assert "Authorization" not in request.headers
+            return web.Response(body=b"FLV")
+
+        async def proxy(request):
+            assert request.headers.get("Proxy-Authorization") == "Basic cHJveHk6cHc="
+            return web.Response(status=302, headers={"Location": destination})
+
+        async with (
+            server(monkeypatch, origin) as destination,
+            server(monkeypatch, proxy) as address,
+            ClientSession(trust_env=True) as session,
+        ):
+            monkeypatch.setenv(
+                "http_proxy", address.replace("http://", "http://proxy:pw@"),
+            )
+            monkeypatch.setenv("no_proxy", "127.0.0.1")
+            result = await stream_health_async.async_probe_stream_url(
+                "http://stream.example.invalid/video", session=session,
+            )
+            assert result.flv_header_present
+
+    asyncio.run(run())
 
 
 def test_fragmented_flv_header_does_not_wait_for_media(monkeypatch):
@@ -168,7 +196,6 @@ def test_borrowed_session_defaults_do_not_change_anonymous_probe(monkeypatch):
 
         async with server(monkeypatch, handler) as url, ClientSession(
             base_url=f"{url}/",
-            auth=BasicAuth("private", "secret"),
             headers={"Authorization": "private", "Cookie": "private=1"},
             raise_for_status=True,
             auto_decompress=True,

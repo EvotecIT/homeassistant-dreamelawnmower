@@ -12,7 +12,7 @@ from contextlib import AsyncExitStack
 from typing import Any, Literal
 from urllib.parse import urlencode
 
-from aiohttp import BasicAuth, ClientError, ClientSession, ClientTimeout, TraceConfig
+from aiohttp import ClientError, ClientSession, ClientTimeout, TraceConfig
 
 from .cloud_auth import CloudAuthentication, parse_cloud_authentication
 from .cloud_files import interim_file_params, interim_file_result
@@ -49,6 +49,7 @@ from .exceptions import (
     DreameLawnMowerConnectionError,
 )
 from .http_response import async_read_bounded_response
+from .public_download import request_proxy
 
 MAX_CLOUD_RESPONSE_BYTES = 1024 * 1024
 
@@ -723,9 +724,12 @@ class DreameCloudSession:
     ) -> tuple[int, dict[str, Any]]:
         request_headers = dict(headers)
         request_headers["Accept-Encoding"] = "gzip, deflate"
-        # Explicit auth overrides both borrowed defaults and environment netrc
-        # credentials while preserving the shared vendor wire representation.
-        auth = BasicAuth.decode(request_headers.pop("Authorization"))
+        # Keep the vendor Authorization header exactly as supplied. Resolve the
+        # proxy separately so netrc cannot override origin credentials.
+        async with asyncio.timeout(self._remaining(deadline)):
+            proxy, proxy_headers = await request_proxy(
+                self._session, url, request_headers,
+            )
         remaining = self._remaining(deadline)
         if self._session.closed:
             raise DreameLawnMowerConnectionError("Cloud session is closed")
@@ -733,6 +737,7 @@ class DreameCloudSession:
             on_dispatch()
         async with AsyncExitStack() as stack:
             session = self._session
+            traces = list(session.trace_configs)
             if on_send is not None:
                 # This signal runs after connection acquisition, before headers
                 # are written. Share the pool without modifying the caller's session.
@@ -742,20 +747,29 @@ class DreameCloudSession:
                     on_send()
 
                 trace.on_request_headers_sent.append(guard_send)
+                traces.append(trace)
+            if (on_send is not None or session.trust_env or proxy is not None
+                    or getattr(session, "auth", None) is not None):
+                # Share the pool and cookies, never the caller's default auth.
+                # Session defaults also populate proxy headers in aiohttp, so
+                # apply them only to the origin request.
+                origin = session.headers.copy()
+                origin.update(request_headers)
+                request_headers = dict(origin)
                 session = await stack.enter_async_context(ClientSession(
                     connector=session.connector,
                     connector_owner=False,
                     cookie_jar=session.cookie_jar,
-                    headers=session.headers,
                     skip_auto_headers=session.skip_auto_headers,
-                    trust_env=session.trust_env,
-                    trace_configs=[*session.trace_configs, trace],
+                    trust_env=False,
+                    trace_configs=traces,
                 ))
             response = await stack.enter_async_context(session.request(
                 http_method,
                 url,
                 headers=request_headers,
-                auth=auth,
+                proxy=proxy,
+                proxy_headers=proxy_headers,
                 data=data,
                 timeout=ClientTimeout(total=remaining),
                 allow_redirects=False,

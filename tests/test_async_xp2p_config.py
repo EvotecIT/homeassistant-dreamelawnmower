@@ -6,7 +6,7 @@ import asyncio
 import gzip
 
 import pytest
-from aiohttp import BasicAuth, ClientSession, web
+from aiohttp import ClientSession, web
 
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import xp2p_config
 
@@ -47,8 +47,10 @@ def test_async_config_preserves_signature_and_borrowed_session(
         async with (
             server(monkeypatch, handler) as url,
             ClientSession(
-                auth=BasicAuth("borrowed", "private") if default_auth else None,
-                headers={"Cookie": "private=1", "X-Account-Token": "private"},
+                headers={
+                    "X-Account-Token": "private", "Cookie": "private=1",
+                    **({"Authorization": "Bearer borrowed"} if default_auth else {}),
+                },
                 trust_env=True,
             ) as session,
         ):
@@ -131,17 +133,13 @@ def test_async_config_cancellation_is_not_sdk_fallback(monkeypatch):
 
 
 def test_async_config_honors_proxy_without_origin_credentials(monkeypatch):
-    from aiohttp import BasicAuth
-
     seen = []
 
     async def handler(request):
         seen.append(request.raw_path)
         assert "Authorization" not in request.headers
         assert "Cookie" not in request.headers
-        assert (
-            request.headers["Proxy-Authorization"] == BasicAuth("proxy", "pw").encode()
-        )
+        assert request.headers["Proxy-Authorization"] == "Basic cHJveHk6cHc="
         body = await request.json()
         assert body["Signature"] == xp2p_config.sign_xp2p_app_request(
             body, "app-secret-1"
