@@ -900,6 +900,31 @@ def test_default_proxy_header_never_reaches_direct_cloud_origin(monkeypatch):
     asyncio.run(run())
 
 
+def test_isolated_cloud_session_uses_borrowed_response_class(monkeypatch):
+    async def run():
+        responses = []
+
+        class CallerResponse(aiohttp.ClientResponse):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                responses.append(self)
+
+        async def handler(request):
+            return web.json_response(login_response(cloud_strings("dreame")))
+
+        monkeypatch.setenv("no_proxy", "127.0.0.1")
+        async with (
+            server(monkeypatch, handler),
+            ClientSession(trust_env=True, response_class=CallerResponse) as session,
+        ):
+            await DreameCloudSession(session, **OPTIONS).async_login()
+            response, = responses
+            assert response.status == 200
+            assert not session.closed
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("policy", ["middleware", "request_class"])
 def test_isolated_cloud_session_honors_borrowed_policy(monkeypatch, policy):
     if policy == "middleware" and not hasattr(aiohttp, "ClientMiddlewareType"):
