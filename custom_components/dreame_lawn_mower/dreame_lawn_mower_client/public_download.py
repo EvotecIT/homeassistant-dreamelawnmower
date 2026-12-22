@@ -10,14 +10,14 @@ from urllib.parse import urljoin, urlsplit
 from urllib.request import proxy_bypass
 
 from aiohttp import (
-    BasicAuth,
     ClientError,
     ClientPayloadError,
     ClientSession,
     ClientTimeout,
     DummyCookieJar,
 )
-from aiohttp.helpers import proxies_from_env
+from aiohttp.helpers import proxies_from_env, strip_auth_from_url
+from yarl import URL
 
 from .exceptions import DreameLawnMowerConnectionError
 from .http_response import async_read_bounded_response
@@ -69,14 +69,49 @@ def _validate_url(url: str, *, https_only: bool = False) -> None:
         raise DreameLawnMowerConnectionError("Invalid anonymous download URL")
 
 
-def _environment_proxy(url: str) -> tuple[str | None, BasicAuth | None]:
+def _environment_proxy(url: str) -> tuple[str | None, str | None]:
     parsed = urlsplit(url)
     if proxy_bypass(parsed.hostname or ""):
         return None, None
     info = proxies_from_env().get(parsed.scheme)
     if info is None:
         return None, None
-    return str(info.proxy), info.proxy_auth
+    return str(info.proxy), info.proxy_auth.encode() if info.proxy_auth else None
+
+
+async def request_proxy(
+    session: ClientSession, url: str, headers: dict[str, str],
+    *, environment_proxy_authorization: str | None = None,
+) -> tuple[str | None, dict[str, str] | None]:
+    """Route one hop. Pass fresh headers and disable automatic redirects."""
+    # aiohttp 3.x exposes no public getter for a session's proxy defaults.
+    # Preserve the caller's routing policy when isolating origin credentials.
+    proxy: str | None
+    credentials: str | None
+    configured = getattr(session, "_default_proxy", None)
+    if configured is not None:
+        address, embedded = strip_auth_from_url(URL(configured))
+        auth = getattr(session, "_default_proxy_auth", None) or embedded
+        proxy = str(address)
+        # A session header belongs to its configured proxy, never the origin.
+        # Do not forward it to a different environment proxy on a download.
+        credentials = (
+            auth.encode() if auth else session.headers.get("Proxy-Authorization")
+        )
+    elif session.trust_env:
+        proxy, credentials = await asyncio.to_thread(_environment_proxy, url)
+        credentials = credentials or environment_proxy_authorization
+    else:
+        return None, None
+    if not proxy or not credentials:
+        return proxy, None
+    if urlsplit(url).scheme == "http":
+        # Plain HTTP authenticates each forwarded request, including requests
+        # on pooled connections where aiohttp 3.11 skips proxy setup.
+        headers["Proxy-Authorization"] = credentials
+        return proxy, None
+    # HTTPS authenticates CONNECT only. Never put this in the tunnel.
+    return proxy, {"Proxy-Authorization": credentials}
 
 
 async def async_download_public_file(
@@ -157,10 +192,9 @@ async def async_download_public_response(
                         current = url
                         for redirect in range(6):
                             _validate_url(current, https_only=https_only)
-                            proxy, proxy_auth = (
-                                await asyncio.to_thread(_environment_proxy, current)
-                                if session.trust_env
-                                else (None, None)
+                            hop_headers: dict[str, str] = {}
+                            proxy, proxy_headers = await request_proxy(
+                                session, current, hop_headers,
                             )
                             async with anonymous.get(
                                 current,
@@ -174,8 +208,9 @@ async def async_download_public_response(
                                         sock_read=timeout,
                                     )
                                 ),
+                                headers=hop_headers,
                                 proxy=proxy,
-                                proxy_auth=proxy_auth,
+                                proxy_headers=proxy_headers,
                             ) as response:
                                 if response.status in (301, 302, 303, 307, 308):
                                     location = response.headers.get("Location")

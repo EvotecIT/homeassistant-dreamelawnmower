@@ -4,6 +4,7 @@ import asyncio
 import time
 from unittest.mock import Mock
 
+import paho.mqtt.client as mqtt_client
 import pytest
 from aiohttp import ClientSession, web
 
@@ -18,7 +19,11 @@ from .test_async_cloud_session import cloud_strings, login_response, server
 
 @pytest.mark.parametrize("account", ["dreame", "mova"])
 @pytest.mark.parametrize("close", [False, True])
-@pytest.mark.parametrize("source", ["disconnect", "connack4", "connack5"])
+@pytest.mark.parametrize("source", [
+    "disconnect", "connack4", "connack5",
+    *(["v2connack4", "v2connack5"]
+      if hasattr(mqtt_client, "CallbackAPIVersion") else []),
+])
 def test_reconnect_login_is_coalesced_and_owned(monkeypatch, account, close, source):
     strings = cloud_strings(account)
 
@@ -57,6 +62,12 @@ def test_reconnect_login_is_coalesced_and_owned(monkeypatch, account, close, sou
                 if source == "disconnect":
                     protocol_cloud.DreameMowerDreameHomeCloudProtocol._on_client_disconnect(
                         mqtt, protocol, 5,
+                    )
+                elif source.startswith("v2"):
+                    protocol._on_client_connect(
+                        mqtt, protocol, mqtt_client.ConnectFlags(False),
+                        mqtt_client.convert_connack_rc_to_reason_code(int(source[-1])),
+                        None,
                     )
                 else:
                     protocol_cloud.DreameMowerDreameHomeCloudProtocol._on_client_connect(

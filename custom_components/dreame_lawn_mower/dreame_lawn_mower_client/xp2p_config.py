@@ -19,7 +19,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar
 
 from .http_response import HttpResponseError, async_read_bounded_response
 from .models import DreameLawnMowerCameraStreamRuntimeInputs
-from .public_download import _environment_proxy
+from .public_download import request_proxy
 
 TENCENT_XP2P_APP_API = "https://iot.cloud.tencent.com/api/exploreropen/appapi"
 TENCENT_XP2P_CONFIG_ACTION = "AppDescribeConfigureDeviceP2P"
@@ -256,19 +256,18 @@ async def async_fetch_xp2p_device_config(
             cookie_jar=DummyCookieJar(),
             timeout=ClientTimeout(total=timeout),
         ) as request_session:
-            proxy, proxy_auth = (
-                await asyncio.to_thread(_environment_proxy, TENCENT_XP2P_APP_API)
-                if session.trust_env
-                else (None, None)
+            headers = {"Accept-Encoding": "gzip, deflate"}
+            proxy, proxy_headers = await request_proxy(
+                session, TENCENT_XP2P_APP_API, headers,
             )
             async with request_session.post(
                 TENCENT_XP2P_APP_API,
                 json=parameters,
                 proxy=proxy,
-                proxy_auth=proxy_auth,
+                proxy_headers=proxy_headers,
                 allow_redirects=False,
                 auto_decompress=False,
-                headers={"Accept-Encoding": "gzip, deflate"},
+                headers=headers,
             ) as response:
                 if response.status != 200:
                     raise DreameLawnMowerXp2pConfigError(

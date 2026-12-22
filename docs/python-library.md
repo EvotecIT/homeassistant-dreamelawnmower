@@ -36,8 +36,21 @@ consistent.
 
 When the session is omitted, discovery opens and closes a temporary session
 that honors environment proxies (`HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY`).
-Borrowed sessions retain their own proxy policy. Environment credentials cannot
-override vendor authentication.
+Discovery preserves the caller’s request and response classes, middleware and
+proxy settings. Environment credentials cannot override vendor authentication.
+
+An explicit session proxy also handles file downloads and XP2P configuration.
+Allow the download hosts returned by the mower service, including point-cloud
+URLs, and the Tencent configuration endpoint at `iot.cloud.tencent.com`.
+A fresh or repaired managed XP2P runtime may also need artifacts from
+`repo.maven.apache.org`, `android.googlesource.com` and GitHub Releases
+(`github.com` and its release asset redirect destinations), depending on the
+platform. An already validated runtime skips those downloads.
+
+If the proxy denies a destination, the client does not retry directly.
+Downloads and runtime installation can fail, and XP2P configuration can fall
+back to SDK defaults. The local XP2P startup probe contacts the runtime
+directly and rejects redirects.
 
 Home Assistant supplies its shared session during setup and credential repair.
 Login and inventory responses have a one MiB decoded-body limit, a total

@@ -202,6 +202,6 @@ async def async_probe_stream_health_and_route(
     return await async_probe_stream_url(
         session.stream_url, session=async_get_clientsession(hass),
         timeout=_STREAM_HEALTH_TIMEOUT, read_bytes=_STREAM_HEALTH_BYTES,
-        attempts=_STREAM_HEALTH_ATTEMPTS,
+        attempts=_STREAM_HEALTH_ATTEMPTS, local_runtime=True,
         retry_interval=_STREAM_HEALTH_RETRY_INTERVAL, on_stream_open=refresh_route,
     )

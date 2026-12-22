@@ -8,7 +8,8 @@ import time
 from unittest.mock import AsyncMock
 
 import pytest
-from aiohttp import BasicAuth, ClientSession, web
+from aiohttp import ClientSession, web
+from yarl import URL
 
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
     public_download,
@@ -45,8 +46,10 @@ def test_download_isolates_credentials_redirects_and_shared_pool(
 
     async def scenario():
         async with server(monkeypatch, handler) as url, ClientSession(
-            auth=BasicAuth("borrowed", "private") if default_auth else None,
-            headers={"X-Account-Token": "private", "Cookie": "private=1"},
+            headers={
+                "X-Account-Token": "private", "Cookie": "private=1",
+                **({"Authorization": "Bearer borrowed"} if default_auth else {}),
+            },
             cookies={"account": "private"}, trust_env=True,
         ) as session:
             connector = session.connector
@@ -57,7 +60,8 @@ def test_download_isolates_credentials_redirects_and_shared_pool(
             assert not connector.closed
             assert not session.closed
             assert session.headers["X-Account-Token"] == "private"
-            assert not session.cookie_jar.filter_cookies(url).get("download-cookie")
+            cookies = session.cookie_jar.filter_cookies(URL(url))
+            assert "download-cookie" not in cookies
 
     asyncio.run(scenario())
     assert len(seen) == 4
@@ -250,15 +254,14 @@ def test_native_key_definition_keeps_discovery_and_result_contract(monkeypatch, 
     asyncio.run(scenario())
 
 
-def test_download_honors_environment_proxy_without_origin_credentials(monkeypatch):
+@pytest.mark.parametrize("explicit", [False, True])
+def test_download_honors_proxy_without_origin_credentials(monkeypatch, explicit):
     seen = []
 
     async def handler(request):
         seen.append(request.raw_path)
         assert "Authorization" not in request.headers
-        assert request.headers["Proxy-Authorization"] == (
-            BasicAuth("proxy", "pw").encode()
-        )
+        assert request.headers["Proxy-Authorization"] == "Basic cHJveHk6cHc="
         return web.Response(body=b"proxied")
 
     async def scenario():
@@ -266,7 +269,13 @@ def test_download_honors_environment_proxy_without_origin_credentials(monkeypatc
             monkeypatch.setenv("http_proxy", proxy.replace("http://", "http://proxy:pw@"))
             monkeypatch.setenv("no_proxy", "")
             monkeypatch.setenv("NO_PROXY", "")
-            async with ClientSession(trust_env=True) as session:
+            headers = {"Authorization": "private", "Cookie": "private=1"}
+            if explicit:
+                headers["Proxy-Authorization"] = "Basic cHJveHk6cHc="
+            async with ClientSession(
+                proxy=proxy if explicit else None, trust_env=not explicit,
+                headers=headers,
+            ) as session:
                 assert await public_download.async_download_public_file(
                     session, "http://download.example.invalid/file",
                     deadline=time.monotonic() + 5,
@@ -276,6 +285,38 @@ def test_download_honors_environment_proxy_without_origin_credentials(monkeypatc
     asyncio.run(scenario())
     assert seen == ["http://download.example.invalid/file"]
 
+
+def test_https_proxy_connect_carries_only_proxy_credentials(monkeypatch):
+    async def scenario():
+        requests = []
+
+        async def proxy(reader, writer):
+            requests.append(await reader.readuntil(b"\r\n\r\n"))
+            writer.write(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
+            await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+
+        async with await asyncio.start_server(proxy, "127.0.0.1", 0) as listener:
+            port = listener.sockets[0].getsockname()[1]
+            monkeypatch.setenv("https_proxy", f"http://proxy:pw@127.0.0.1:{port}")
+            monkeypatch.setenv("no_proxy", "")
+            monkeypatch.setenv("NO_PROXY", "")
+            async with ClientSession(
+                trust_env=True, headers={"Authorization": "Bearer borrowed"},
+            ) as session:
+                with pytest.raises(DreameLawnMowerConnectionError):
+                    await public_download.async_download_public_file(
+                        session, "https://download.example.invalid/file",
+                        deadline=time.monotonic() + 5, attempts=1,
+                    )
+        request, = requests
+        assert request.startswith(b"CONNECT download.example.invalid:443 ")
+        assert b"\r\nProxy-Authorization: Basic cHJveHk6cHc=\r\n" in request
+        assert b"\r\nauthorization:" not in request.lower()
+        assert b"borrowed" not in request
+
+    asyncio.run(scenario())
 
 
 def test_public_download_response_preserves_file_identity(monkeypatch):

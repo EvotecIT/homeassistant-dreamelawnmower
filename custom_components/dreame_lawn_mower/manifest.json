@@ -4,6 +4,9 @@
   "after_dependencies": [
     "recorder"
   ],
+  "categories": [
+    "garden_plants"
+  ],
   "codeowners": [
     "@EvotecIT",
     "@PrzemyslawKlys"
@@ -26,7 +29,7 @@
     "pybase64",
     "pycryptodome",
     "python-miio",
-    "quickjs-ng==0.17.0.1",
+    "quickjs-ng==0.18.0.2",
     "paho-mqtt"
   ],
   "version": "0.2.209"

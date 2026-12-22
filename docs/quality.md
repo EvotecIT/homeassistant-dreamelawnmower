@@ -84,33 +84,30 @@ not establish installed, cloud, native-runtime, or physical-device behavior.
 | --- | --- | --- |
 | async-dependency | Partial | Cloud HTTP uses awaiting aiohttp requests; callback, LAN and video adapters own asynchronous operations and worker deadlines. Complete supported native-runtime/model cancellation and resource proof. See cloud_session.py and async adapter tests. |
 | inject-websession | Source verified | The reusable client accepts an aiohttp.ClientSession; the HA coordinator supplies async_get_clientsession(hass). Client/session tests cover borrowed-session lifetime. Standalone owned sessions close within their explicit scope. |
-| strict-typing | Source verified | python -m mypy --strict custom_components/dreame_lawn_mower passes all 336 production modules, including the bundled client, on HA 2025.1.0 and 2026.9.4. The maintained CI gate uses mypy 2.4.0; documented third-party typing exceptions remain narrow. |
+| strict-typing | Source verified | CI runs strict mypy on the integration and bundled client for every supported HA test version. The test extra pins the checker. |
 
-## Reproducible source evidence
+## Reproducing the CI checks
 
-The 2026-10-09 connection-repair qualification uses the existing minimum and
-current HA environments. Standalone tests and component tests are separate
-commands, so credential-flow helper tests run once in the component lane.
+Install the test extra in an isolated environment. Use the Home Assistant test
+plugin and Bluetooth versions from the matching matrix entry in
+[validate.yml](../.github/workflows/validate.yml). The minimum version also
+uses the constraints file in that workflow.
 
-| Environment | HA component, translation and flow tests | Strict typing |
-| --- | --- | --- |
-| HA 2025.1.0 / Python 3.13.14 | 135 passed; one version-specific skip | 336 modules; no errors |
-| HA 2026.9.4 / Python 3.14.5 | 136 passed | 336 modules; no errors |
-
-Configured Ruff checks pass in both environments. Test skips remain explicit;
-they do not supply evidence for an unsupported version-dependent feature.
-
-Run the owning checks from the repository root with development requirements
-installed in an isolated environment. Set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
-for the standalone command only, as in the maintained CI workflow; allow
-the HA test plugin to load for the component command:
+Run these commands from the repository root in a POSIX shell. The standalone
+suite loads only the asyncio plugin so pytest recognizes its configuration.
+The second command enables Home Assistant fixtures through plugin discovery.
 
 ```sh
-python -m pytest tests --ignore=tests/components --ignore=tests/test_translations.py --ignore=tests/test_config_flow_auth.py
-python -m pytest tests/components tests/test_translations.py tests/test_config_flow_auth.py
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -p pytest_asyncio.plugin tests --ignore=tests/components --ignore=tests/test_translations.py
+python -m pytest tests/components tests/test_translations.py
 python -m mypy --strict custom_components/dreame_lawn_mower
 python -m ruff check .
 ```
+
+Deprecations attributed to the integration and its tests fail the run.
+The same applies to aiohttp authentication deprecations reported through
+`contextlib`. Dependency warnings stay visible. Check their call sites before
+assigning ownership, especially for async context managers.
 
 The action setup test exercises HA integration setup and its service registry,
 with HTTP/stream dependency processing stubbed at that unrelated boundary.

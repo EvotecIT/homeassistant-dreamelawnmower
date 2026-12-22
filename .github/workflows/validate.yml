@@ -69,7 +69,7 @@ jobs:
         env:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
         run: >-
-          pytest tests
+          pytest -p pytest_asyncio.plugin tests
           --ignore=tests/components
           --ignore=tests/test_translations.py
 
@@ -113,12 +113,15 @@ jobs:
           from homeassistant.util.package import install_package
 
           manifest = json.loads(Path("custom_components/dreame_lawn_mower/manifest.json").read_text())
-          for requirement in [*manifest["requirements"], "pytest"]:
+          for requirement in [*manifest["requirements"], "pytest", "pytest-asyncio>=0.24.0"]:
               assert install_package(requirement, **pip_kwargs("/config")), requirement
           importlib.import_module("custom_components.dreame_lawn_mower.config_flow")
 
           import pytest
-          raise SystemExit(pytest.main(["tests/test_map_optimizer.py", "-q", "-p", "no:cacheprovider"]))
+          raise SystemExit(pytest.main([
+              "-p", "pytest_asyncio.plugin", "-p", "no:cacheprovider",
+              "tests/test_map_optimizer.py", "-q",
+          ]))
           PY
 
   xp2p-runtime-arm64:
@@ -139,7 +142,7 @@ jobs:
             --env PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
             "$HOME_ASSISTANT_IMAGE" \
             bash -ceu '
-              python -m pip install --disable-pip-version-check pytest
-              python -m pytest tests/test_xp2p_host_runtime.py \
+              python -m pip install --disable-pip-version-check pytest "pytest-asyncio>=0.24.0"
+              python -m pytest -p pytest_asyncio.plugin tests/test_xp2p_host_runtime.py \
                 -k real_managed_worker_accepts_request_on_native_host
             '
