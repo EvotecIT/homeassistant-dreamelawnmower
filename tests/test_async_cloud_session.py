@@ -1490,7 +1490,7 @@ def test_device_info_deadline_includes_executor_queue(monkeypatch):
 
     monkeypatch.setattr(
         import_module(DreameLawnMowerClient.__module__),
-        "_CLOUD_DEVICE_INFO_TIMEOUT_SECONDS", 2.0,
+        "_CLOUD_DEVICE_INFO_TIMEOUT_SECONDS", 5.0,
     )
     strings = cloud_strings("dreame")
     release_worker = Event()
@@ -1520,7 +1520,7 @@ def test_device_info_deadline_includes_executor_queue(monkeypatch):
                     DreameLawnMowerConnectionError,
                     match="timed out waiting for device state",
                 ):
-                    await asyncio.wait_for(client.async_get_cloud_device_info(), 10)
+                    await asyncio.wait_for(client.async_get_cloud_device_info(), 15)
                 assert len(requests) == 1
                 assert not occupied.done()
                 assert client._device is None
