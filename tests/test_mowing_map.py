@@ -492,13 +492,21 @@ def test_a_label_stays_out_of_a_notch_that_thinning_removes():
         (750, 1000), (500, 100), (250, 1000), (125, 1000), (0, 1000),
         *((0, 18 * k) for k in range(54, 0, -1)),
     )
-    spot = DreameLawnMowerVectorZone(1, notch)
+    # Off the pixel grid, a rounded corner would already lie outside the outline.
+    spot = DreameLawnMowerVectorZone(1, tuple((x + 2, y + 2) for x, y in notch))
     scene = build_mowing_map_scene(
-        replace(garden(), spot_areas=(spot,)), style=map_render_style()
+        replace(
+            garden(),
+            boundary=DreameLawnMowerVectorBoundary(-100, 0, 1100, 1200),
+            spot_areas=(spot,),
+        ),
+        style=map_render_style(),
     )
-    label = json.loads(scene.geometry_json)["spots"][0]["label"]
-    outline = [scene.projection.point(x, y) for x, y in notch]
-    assert map_geometry._signed_boundary_distance(label, outline) >= 0
+    published = json.loads(scene.geometry_json)["spots"][0]
+    outline = published["points"]
+    assert published["label"] in outline or (
+        map_geometry._signed_boundary_distance(published["label"], outline) > 0
+    )
 
 
 def test_an_edge_change_alone_publishes_a_new_revision():

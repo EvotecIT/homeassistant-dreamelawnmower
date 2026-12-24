@@ -27,18 +27,16 @@ def mowing_map_geometry_json(
     ``zone_labels`` holds the points already found for the background's names.
     """
 
-    def pixels(points: Sequence[tuple[int, int]]) -> list[list[float]]:
-        return [
-            [round(value, 1) for value in projection.point_exact(x, y)]
-            for x, y in points
-        ]
+    def pixels(points: Sequence[tuple[int, int]]) -> list[Point]:
+        exact = (projection.point_exact(x, y) for x, y in points)
+        return [(round(x, 1), round(y, 1)) for x, y in exact]
 
     def area(
         shape: DreameLawnMowerVectorZone, label: Point | None = None
     ) -> dict[str, Any]:
+        outline = pixels(shape.points)
         if label is None:
             # The search visits every edge many times, so thin detailed outlines.
-            outline = [projection.point(x, y) for x, y in shape.points]
             step = -(-len(outline) // MAX_LABEL_POINTS)
             label = polygon_label_point(outline[::step])
             # A thinned outline can lose a notch that the label then lands in.
@@ -49,7 +47,7 @@ def mowing_map_geometry_json(
             "name": shape.name,
             "area": round(shape.area, 1) if shape.area > 0 else None,
             "label": list(label),
-            "points": pixels(shape.points),
+            "points": outline,
         }
 
     contours = [entry for entry in vector_map.contours if len(entry.points) >= 3]
