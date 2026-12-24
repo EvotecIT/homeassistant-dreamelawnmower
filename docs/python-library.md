@@ -41,6 +41,11 @@ The previous explicit class import loads the transport on demand. The extra
 does not add a local mower control mode to Home Assistant. Missing MiIO raises
 `ModuleNotFoundError` when the legacy transport is requested.
 
+For direct users of the legacy adapter, `disconnect()` closes its asynchronous
+queue. Previously accepted requests drain. A later `send_async` invokes the
+callback immediately with `None`, or raises `DeviceException` if no callback
+was supplied. Create a new adapter to send more queued requests.
+
 ## HTTP Sessions
 
 Account discovery uses native async HTTP through aiohttp. Supply an existing

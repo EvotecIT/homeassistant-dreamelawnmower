@@ -98,6 +98,7 @@ suite loads only the asyncio plugin so pytest recognizes its configuration.
 The second command enables Home Assistant fixtures through plugin discovery.
 
 ```sh
+python -c "from importlib.util import find_spec; assert find_spec('miio') is None"
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -p pytest_asyncio.plugin tests -m "not miio" --ignore=tests/components --ignore=tests/test_translations.py
 python -m pytest tests/components tests/test_translations.py
 python -m pip install -e '.[miio]'

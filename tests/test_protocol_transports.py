@@ -7,6 +7,7 @@ from importlib.util import find_spec
 from queue import Queue
 from threading import Thread
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -128,3 +129,42 @@ def test_invalid_lan_credentials_do_not_partially_replace_current_identity() -> 
     assert owner.ip == "192.0.2.1"
     assert owner.token == bytes.fromhex(token)
     assert owner.connected
+
+
+@pytest.mark.miio
+@requires_miio
+@pytest.mark.parametrize("started", [False, True])
+def test_lan_disconnect_rejects_work_and_completes_callback(started, caplog):
+    owner = protocol.DreameMowerDeviceProtocol("192.0.2.1", "01" * 16)
+    owner.send = Mock(return_value="delivered")
+    results = []
+    if started:
+        owner.send_async(results.append, "before")
+    worker = owner._thread
+    owner.disconnect()
+    owner.disconnect()
+    if worker:
+        worker.join(timeout=3)
+        assert not worker.is_alive()
+        assert results == ["delivered"]
+    owner.send_async(results.append, "after")
+    assert owner._thread is worker
+    assert results == (["delivered", None] if started else [None])
+    assert owner.send.call_count == int(started)
+    assert owner._queue.unfinished_tasks == 0
+
+    def rejected(response):
+        owner.disconnect()
+        results.append(response)
+        raise ValueError("private-device-value")
+
+    sender = Thread(target=owner.send_async, args=(rejected, "closed"), daemon=True)
+    sender.start()
+    sender.join(timeout=3)
+    assert not sender.is_alive()
+    assert results[-2:] == [None, None]
+    assert "ValueError" in caplog.text
+    assert "private-device-value" not in caplog.text
+    with pytest.raises(DeviceException, match="disconnected"):
+        owner.send_async(None, "after")
+    assert not owner.connected
