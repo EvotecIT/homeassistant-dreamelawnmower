@@ -102,6 +102,25 @@ def retain_preference_confirmations_for_maps(
     ]
 
 
+def retire_replaced_map_confirmations(
+    pending: Sequence[PendingPreferenceConfirmation],
+    previous_revisions: Mapping[int, str],
+    current_revisions: Mapping[int, str],
+) -> list[PendingPreferenceConfirmation]:
+    """Keep only writes whose slot still holds the same garden after a switch.
+
+    When a write finished says nothing about the garden it was confirmed for,
+    because the mower may still answer for the previous one.
+    """
+    return [
+        item
+        for item in pending
+        if item.map_index in current_revisions
+        and previous_revisions.get(item.map_index)
+        == current_revisions[item.map_index]
+    ]
+
+
 def reconcile_pending_preference_readbacks(
     batch_preferences: Mapping[str, Any],
     pending: Sequence[PendingPreferenceConfirmation],
