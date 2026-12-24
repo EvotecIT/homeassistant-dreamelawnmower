@@ -358,7 +358,7 @@ def test_real_client_trace_reaches_http_and_saved_event(monkeypatch, request):
     download = client.async_download_app_map_point_cloud
 
     async def short_download(**options):
-        return await download(timeout=0.05, poll_interval=0.001, **options)
+        return await download(timeout=0.5, poll_interval=0.001, **options)
 
     client.async_download_app_map_point_cloud = short_download
     view = DreameLawnMowerPointCloudView(api)

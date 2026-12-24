@@ -1485,8 +1485,13 @@ def test_cancelled_device_info_drains_before_return(monkeypatch, entrypoint, sto
 
 def test_device_info_deadline_includes_executor_queue(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
+    from importlib import import_module
     from threading import Event
 
+    monkeypatch.setattr(
+        import_module(DreameLawnMowerClient.__module__),
+        "_CLOUD_DEVICE_INFO_TIMEOUT_SECONDS", 2.0,
+    )
     strings = cloud_strings("dreame")
     release_worker = Event()
 
@@ -1512,7 +1517,7 @@ def test_device_info_deadline_includes_executor_queue(monkeypatch):
                 with pytest.raises(
                     DreameLawnMowerConnectionError, match="timed out",
                 ):
-                    await asyncio.wait_for(client.async_get_cloud_device_info(), 22)
+                    await asyncio.wait_for(client.async_get_cloud_device_info(), 30)
                 assert not occupied.done()
                 assert client._device is None
             finally:

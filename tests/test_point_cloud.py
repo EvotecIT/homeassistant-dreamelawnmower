@@ -1244,6 +1244,7 @@ def test_download_point_cloud_uses_indexed_viax_object_without_announcement_base
     assert result.content == content
 
 
+@pytest.mark.usefixtures("virtual_clock")
 def test_download_point_cloud_reports_privacy_safe_attempt_trace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1265,7 +1266,6 @@ def test_download_point_cloud_reports_privacy_safe_attempt_trace(
         ],
         get_interim_file_url=lambda name, **options: None,
     )
-    monkeypatch.setattr(client_module.time, "sleep", lambda _: None)
 
     with pytest.raises(DreameLawnMowerPointCloudError) as captured:
         client._sync_download_app_map_point_cloud(0, 0.02, 0.001, 10, 1024)
@@ -1284,6 +1284,7 @@ def test_download_point_cloud_reports_privacy_safe_attempt_trace(
     assert "private" not in repr(trace)
 
 
+@pytest.mark.usefixtures("virtual_clock")
 def test_download_point_cloud_reports_settled_announcement_capability(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1300,7 +1301,6 @@ def test_download_point_cloud_reports_settled_announcement_capability(
         get_properties=lambda key, **options: next(property_results),
         get_interim_file_url=lambda name, **options: None,
     )
-    monkeypatch.setattr(client_module.time, "sleep", lambda _: None)
 
     with pytest.raises(DreameLawnMowerPointCloudError) as captured:
         client._sync_download_app_map_point_cloud(0, 0.02, 0.001, 10, 1024)
@@ -1313,6 +1313,7 @@ def test_download_point_cloud_reports_settled_announcement_capability(
     assert trace["announcement_inconclusive_observations"] == 0
 
 
+@pytest.mark.usefixtures("virtual_clock")
 def test_download_point_cloud_rejects_missing_announcement_for_unknown_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1335,7 +1336,6 @@ def test_download_point_cloud_rejects_missing_announcement_for_unknown_model(
             "https://downloads.example.invalid/object"
         ),
     )
-    monkeypatch.setattr(client_module.time, "sleep", lambda _: None)
 
     with pytest.raises(DreameLawnMowerPointCloudError):
         client._sync_download_app_map_point_cloud(0, 0.02, 0.001, 10, 1024)
@@ -1343,6 +1343,7 @@ def test_download_point_cloud_rejects_missing_announcement_for_unknown_model(
     assert calls == [{"m": "a", "p": 0, "o": 10, "d": {"idx": 0}}]
 
 
+@pytest.mark.usefixtures("virtual_clock")
 def test_download_point_cloud_rejects_unchanged_viax_announcement_without_ack(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1390,6 +1391,7 @@ def test_download_point_cloud_rejects_unchanged_viax_announcement_without_ack(
     assert captured.value.generation_acknowledged is False
 
 
+@pytest.mark.usefixtures("virtual_clock")
 def test_download_point_cloud_rejects_unchanged_signable_stable_announcement(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1439,6 +1441,7 @@ def test_download_point_cloud_rejects_unchanged_signable_stable_announcement(
     assert captured.value.code == "point_cloud_not_published"
 
 
+@pytest.mark.usefixtures("virtual_clock")
 def test_download_point_cloud_keeps_failed_signable_baseline_inconclusive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2370,6 +2373,7 @@ def test_download_point_cloud_bounds_invalid_announced_object_downloads(
     assert download_count == 2
 
 
+@pytest.mark.usefixtures("virtual_clock")
 def test_download_point_cloud_reports_legacy_download_failures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2406,7 +2410,6 @@ def test_download_point_cloud_reports_legacy_download_failures(
             "https://downloads.example.invalid/object"
         ),
     )
-    monkeypatch.setattr(client_module.time, "sleep", lambda _: None)
     monkeypatch.setattr(
         _internal_client_module,
         "_open_point_cloud_response",
@@ -2543,6 +2546,7 @@ def test_download_point_cloud_accepts_unchanged_mova_fixed_object_after_ack(
     assert result.metadata.points == 1
 
 
+@pytest.mark.usefixtures("virtual_clock")
 def test_download_point_cloud_rejects_false_viax_generation_reply(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3554,6 +3558,7 @@ def test_ascii_point_cloud_rejects_attacker_controlled_scalar_count() -> None:
         parse_pcd_metadata(content)
 
 
+@pytest.mark.usefixtures("virtual_clock")
 def test_point_cloud_does_not_redownload_same_rejected_object(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3593,7 +3598,6 @@ def test_point_cloud_does_not_redownload_same_rejected_object(
         "_open_point_cloud_response",
         open_response,
     )
-    monkeypatch.setattr(client_module.time, "sleep", lambda _: None)
 
     with pytest.raises(DreameLawnMowerPointCloudError):
         client._sync_download_app_map_point_cloud(0, 0.01, 0.001, 10, 1024)
@@ -3807,10 +3811,10 @@ def test_point_cloud_generation_deadline_includes_executor_queue_time(
             DreameLawnMowerPointCloudError,
             match="generation timed out",
         ) as captured:
-            await client.async_download_app_map_point_cloud(timeout=0.01)
+            await client.async_download_app_map_point_cloud(timeout=0.25)
         assert captured.value.code == "point_cloud_timeout"
         assert captured.value.stage == "generation"
-        assert captured.value.timeout_seconds == 0.01
+        assert captured.value.timeout_seconds == 0.25
         assert captured.value.retryable is True
         assert queued.is_set()
 

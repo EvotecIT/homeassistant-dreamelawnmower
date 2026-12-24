@@ -247,6 +247,7 @@ if _typing.TYPE_CHECKING:
 
 _CLOUD_PRESENCE_REFRESH_INTERVAL = _client_constants.CLOUD_PRESENCE_REFRESH_INTERVAL
 _DEVICE_DISCONNECT_TIMEOUT_SECONDS = 2.0
+_CLOUD_DEVICE_INFO_TIMEOUT_SECONDS = 20.0
 _LOGGER = _logging.getLogger(__name__)
 
 _app_action_data = _client_helpers._app_action_data
@@ -2200,7 +2201,7 @@ class DreameLawnMowerClient(
         """Fetch the raw cloud `device/info` payload used by the mobile app."""
         from .client_refresh import _run_state_worker
 
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + _CLOUD_DEVICE_INFO_TIMEOUT_SECONDS
         cancelled = _threading.Event()
 
         async def read(cloud: _DreameCloudSession) -> dict[str, Any] | None:

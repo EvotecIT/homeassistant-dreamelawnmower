@@ -111,6 +111,7 @@ def test_announcement_explains_filtered_values_without_changing_acceptance(
 
 
 @pytest.mark.parametrize("names", [[None, None], ["", ""], ["private-key", ""]])
+@pytest.mark.usefixtures("virtual_clock")
 def test_viax_attempt_preserves_empty_and_unrecognized_indexed_evidence(names):
     # These are distinct possible raw states behind issue #52's lossy summaries,
     # not claimed captures of the reporter's raw firmware responses.
