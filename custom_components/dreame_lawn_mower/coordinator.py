@@ -66,6 +66,7 @@ from .dreame_lawn_mower_client.feature_capabilities import (
     FEATURE_POINT_CLOUD,
     snapshot_advertises_feature,
 )
+from .dreame_lawn_mower_client.map_inventory import advertised_map_revisions
 from .dreame_lawn_mower_client.models import (
     DreameLawnMowerStatusBlob,
     display_name_for_model,
@@ -99,6 +100,7 @@ from .preference_cache import (
     reconcile_pending_preference_readbacks,
     retain_confirmed_preference_write,
     retain_preference_confirmations_for_maps,
+    retire_replaced_map_confirmations,
 )
 from .runtime_cache import (
     DreameLawnMowerRuntimeTelemetryCache,
@@ -540,6 +542,7 @@ class DreameLawnMowerCoordinator(
         # Shared by the map cameras and the interactive map API.
         self.real_scene: RealSceneImage | None = None
         self._last_map_switch_event_at: float | None = None
+        self._map_switch_observed_at: datetime | None = None
         self._map_switch_inventory_pending_event: float | None = None
         self._map_switch_pending_event: float | None = None
         self._map_switch_previous_index: int | None = None
@@ -2627,16 +2630,12 @@ class DreameLawnMowerCoordinator(
         current = getattr(self, "_maps_with_current_preferences", None)
         if current is None:
             return
-        # A pending write may have been confirmed for the previous garden.
-        pending = {
-            item.map_index
-            for item in getattr(self, "_pending_preference_confirmations", [])
-        }
+        # The inventory read that precedes this one already retired writes
+        # confirmed for a replaced garden, so any that remain belong here.
         current.update(
             map_index
             for map_index in _mowing_preference_map_indices(published)
-            if map_index not in pending
-            and _mowing_preference_refresh_read_complete(
+            if _mowing_preference_refresh_read_complete(
                 direct_preferences,
                 batch_preferences,
                 expected_map_indices=(map_index,),
@@ -3175,10 +3174,22 @@ class DreameLawnMowerCoordinator(
             return self.app_maps
         payload.setdefault("captured_at", now.isoformat())
         payload["source"] = source
+        previous_revisions = advertised_map_revisions(self.app_maps)
         self.app_maps = payload
         self.app_maps_refreshed_at = now
         self.app_maps_refresh_succeeded = payload.get("map_list_valid") is True
         if self.app_maps_refresh_succeeded:
+            switched_at = getattr(self, "_map_switch_observed_at", None)
+            if switched_at is not None:
+                self._map_switch_observed_at = None
+                self._pending_preference_confirmations = (
+                    retire_replaced_map_confirmations(
+                        getattr(self, "_pending_preference_confirmations", []),
+                        previous_revisions,
+                        advertised_map_revisions(payload),
+                        switched_at=switched_at,
+                    )
+                )
             self._map_switch_inventory_pending_event = None
             self._map_switch_pending_event = None
         if (

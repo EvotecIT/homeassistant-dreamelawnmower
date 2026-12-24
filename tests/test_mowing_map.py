@@ -509,6 +509,21 @@ def test_a_label_stays_out_of_a_notch_that_thinning_removes():
     )
 
 
+def test_a_named_label_rounded_out_of_a_thin_zone_moves_back_inside():
+    outline = [(10.2, 5.0), (10.4, 5.0), (10.4, 90.0), (10.2, 90.0)]
+    zone = DreameLawnMowerVectorZone(1, tuple((k, k) for k in range(4)), "Strip")
+    projection = SimpleNamespace(point_exact=lambda x, _y: outline[x])
+    label = json.loads(
+        mowing_map_geometry.mowing_map_geometry_json(
+            replace(garden(), zones=(zone,), charger=None), projection, {1: (10, 48)}
+        )
+    )["zones"][0]["label"]
+    assert label != [10, 48]
+    assert label in [list(point) for point in outline] or (
+        map_geometry._signed_boundary_distance(label, outline) > 0
+    )
+
+
 def test_an_edge_change_alone_publishes_a_new_revision():
     contour = DreameLawnMowerVectorContour(
         contour_id=(1, 0), points=((0, 0), (600, 0), (600, 500)),

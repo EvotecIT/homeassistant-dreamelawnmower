@@ -452,18 +452,64 @@ def test_settings_wait_for_their_own_map_to_be_read_after_a_switch(path):
 
         # Another map that keeps failing does not hold back the displayed one.
         mixed = _preferences((2, 6.0), (3, 4.0))
-        fresh = _preferences((3, 4.0))
+        await read(mixed, _preferences((3, 4.0)))
+        assert coordinator._maps_with_current_preferences == {3}
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "written_later", "height"),
+    [
+        ("a", "a", False, 6.0),
+        ("a", "b", False, 4.0),
+        ("a", None, False, 4.0),
+        (None, None, False, 4.0),
+        ("a", "b", True, 6.0),
+    ],
+)
+def test_a_reused_map_slot_does_not_inherit_the_previous_gardens_write(
+    before, after, written_later, height
+):
+    def inventory(revision):
+        entry = {"idx": 3, "created": True, "available": True, "current": True}
+        if revision:
+            entry["info"] = {"hash": revision * 32, "size": 10}
+        return {"map_list_valid": True, "current_map_index": 3, "maps": [entry]}
+
+    async def scenario():
+        coordinator = _coordinator()
+        coordinator._preference_write_lock = asyncio.Lock()
+        coordinator._invalidate_schedule_map_hint = Mock()
+        coordinator.async_update_listeners = Mock()
+        coordinator.app_maps = inventory(before)
+        coordinator.batch_device_data = {
+            "batch_mowing_preferences": _preferences((3, 6.0))
+        }
+        coordinator.client.async_get_current_app_map_index.return_value = 3
+        coordinator.client.async_get_app_maps = AsyncMock(
+            return_value=inventory(after)
+        )
+        _switch(coordinator)
+        moment = timedelta(hours=1 if written_later else -1)
         coordinator._pending_preference_confirmations = [
             PendingPreferenceConfirmation(
-                confirmed_at=datetime.now(UTC) + timedelta(hours=1),
+                confirmed_at=datetime.now(UTC) + moment,
                 map_index=3, area_id=0, field="mowing_height_cm",
                 values={"mowing_height_cm": 6.0}, version_values={},
             )
         ]
-        await read(mixed, fresh)
-        assert coordinator._maps_with_current_preferences == set()
-        coordinator._pending_preference_confirmations = []
-        await read(mixed, fresh)
+        with patch.object(refresh, "MAP_SWITCH_RETRY_DELAYS", (0, 0, 0)):
+            await coordinator.async_refresh_app_maps()
+        fresh = _preferences((3, 4.0))
+        coordinator._async_get_current_mowing_preferences = AsyncMock(
+            return_value=(fresh, None, fresh)
+        )
+        await coordinator.async_refresh_mowing_preferences(source="test")
+
+        shown = coordinator.batch_device_data["batch_mowing_preferences"]
+        assert shown["maps"][0]["preferences"][0]["mowing_height_cm"] == height
+        # Either way the values belong to this garden, so the map may share them.
         assert coordinator._maps_with_current_preferences == {3}
 
     asyncio.run(scenario())

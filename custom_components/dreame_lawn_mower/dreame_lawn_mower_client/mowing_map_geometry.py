@@ -35,12 +35,13 @@ def mowing_map_geometry_json(
         shape: DreameLawnMowerVectorZone, label: Point | None = None
     ) -> dict[str, Any]:
         outline = pixels(shape.points)
-        if label is None:
+        # A name's point is a whole pixel, which can fall outside a thin shape.
+        if label is None or _signed_boundary_distance(label, outline) < 0:
             # The search visits every edge many times, so thin detailed outlines.
             step = -(-len(outline) // MAX_LABEL_POINTS)
             label = polygon_label_point(outline[::step])
             # A thinned outline can lose a notch that the label then lands in.
-            if step > 1 and _signed_boundary_distance(label, outline) < 0:
+            if _signed_boundary_distance(label, outline) < 0:
                 label = outline[0]
         return {
             "id": shape.zone_id,
