@@ -70,7 +70,7 @@ Rules:
 ## Local Setup
 
 ```bash
-python -m pip install -e .[test]
+python -m pip install -e '.[test,miio]'
 ```
 
 Run the main local checks:
@@ -81,9 +81,11 @@ python -m mypy --strict custom_components/dreame_lawn_mower
 pytest
 ```
 
-Strict typing covers the integration and its bundled client. The test extra
-installs the pinned checker; HACS and normal client installation do not require
-it. CI runs the same command in each supported Home Assistant test lane.
+Strict typing covers the integration and its bundled client, including the
+legacy transport. Install the `miio` extra for this check. See the
+[CI checks](quality.md#reproducing-the-ci-checks) to test without MiIO first.
+The test extra installs the pinned checker. CI runs the same command in each
+supported Home Assistant test lane.
 
 The minimum HA lane uses Requests 2.32 and Paho MQTT 1.6 without type markers.
 `pyproject.toml` limits missing-type exemptions to their named import modules;

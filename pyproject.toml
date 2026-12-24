@@ -18,11 +18,11 @@ dependencies = [
   "quickjs-ng==0.18.0.2",
   "pybase64",
   "pycryptodome",
-  "python-miio",
   "requests"
 ]
 
 [project.optional-dependencies]
+miio = ["python-miio==0.5.12"]
 test = [
   "mypy==2.5.0",
   "pytest>=8.3.0",
@@ -51,9 +51,16 @@ include = [
 ]
 
 [tool.pytest.ini_options]
+markers = ["miio: exercises the optional legacy MiIO transport"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 filterwarnings = [
+  # Keep the known upstream deprecations visible. New ones in these
+  # dependencies require a compatibility review.
+  "error::DeprecationWarning:(miio|backoff)([.]|$)",
+  "always:.*MultiCommand.*deprecated:DeprecationWarning:miio[.]click_common$",
+  "always:datetime[.]datetime[.]utcnow.*deprecated:DeprecationWarning:miio[.](miio)?protocol$",
+  "always:.*asyncio[.]iscoroutinefunction.*deprecated:DeprecationWarning:backoff[.]_(async|decorator)$",
   "error::DeprecationWarning:custom_components[.]dreame_lawn_mower([.]|$)",
   "error::DeprecationWarning:dreame_lawn_mower_client([.]|$)",
   "error::DeprecationWarning:_dreame_lawn_mower_client_internal([.]|$)",

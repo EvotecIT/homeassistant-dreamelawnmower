@@ -98,16 +98,25 @@ suite loads only the asyncio plugin so pytest recognizes its configuration.
 The second command enables Home Assistant fixtures through plugin discovery.
 
 ```sh
-PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -p pytest_asyncio.plugin tests --ignore=tests/components --ignore=tests/test_translations.py
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -p pytest_asyncio.plugin tests -m "not miio" --ignore=tests/components --ignore=tests/test_translations.py
 python -m pytest tests/components tests/test_translations.py
+python -m pip install -e '.[miio]'
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -p pytest_asyncio.plugin tests/test_protocol_transports.py -m miio
 python -m mypy --strict custom_components/dreame_lawn_mower
 python -m ruff check .
 ```
 
+The HA matrix checks that MiIO is absent before running the standalone and
+component suites. Install the extra afterwards for strict typing. The separate
+MiIO job tests the standalone wheel in an environment without Home Assistant,
+then installs the extra and exercises the legacy queue and credentials.
+
 Deprecations attributed to the integration and its tests fail the run.
 The same applies to aiohttp authentication deprecations reported through
 `contextlib`. Dependency warnings stay visible. Check their call sites before
-assigning ownership, especially for async context managers.
+assigning ownership, especially for async context managers. New deprecations
+from `miio` and `backoff` fail tests. The known Click and UTC timestamp warnings
+in MiIO and coroutine detection warnings in backoff remain visible.
 
 The action setup test exercises HA integration setup and its service registry,
 with HTTP/stream dependency processing stubbed at that unrelated boundary.
