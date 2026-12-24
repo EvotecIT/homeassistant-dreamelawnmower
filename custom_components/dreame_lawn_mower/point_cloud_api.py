@@ -265,7 +265,7 @@ class DreameLawnMowerPointCloudAPI:
         # The HTTP requester may disconnect while asyncio.to_thread keeps running.
         # Shield the shared generation so another request joins it instead of
         # launching a second mower-side job.
-        return await asyncio.shield(task)
+        return await asyncio.shield(inflight.task)
 
     async def _async_wait_for_stored_generation(
         self,

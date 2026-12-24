@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Generator
-from typing import Any
+from typing import Any, cast
 
 from requests.exceptions import Timeout as RequestsTimeout
 
@@ -120,7 +120,7 @@ def point_cloud_generation(
     }
     cached_names = yield CachedObjectNames()
     cached_name = _point_cloud_object_name({"name": cached_names}, map_index)
-    stored: DreameLawnMowerPointCloudDownload | None
+    # Both transports send a download or None for StoredObject requests.
     if allow_stored and cached_name is not None:
         stored = yield StoredObject(
             object_name=cached_name,
@@ -131,7 +131,7 @@ def point_cloud_generation(
             observation=stored_attempt,
         )
         if stored is not None:
-            return stored
+            return cast(DreameLawnMowerPointCloudDownload, stored)
 
     remaining = max(0.0, deadline - time.monotonic())
     initial_probe_budget = min(
@@ -198,7 +198,7 @@ def point_cloud_generation(
             observation=stored_attempt,
         )
         if stored is not None:
-            return stored
+            return cast(DreameLawnMowerPointCloudDownload, stored)
     if allow_stored and use_announcement_path:
         # Some A2 firmware retains an expired 99.20 announcement while
         # OBJ still identifies the PCD for each map. Besides supporting a
@@ -237,7 +237,7 @@ def point_cloud_generation(
                 observation=stored_attempt,
             )
             if stored is not None:
-                return stored
+                return cast(DreameLawnMowerPointCloudDownload, stored)
     baseline_name = None
     baseline_known = use_announcement_path
     if not use_announcement_path:
@@ -291,7 +291,7 @@ def point_cloud_generation(
                 observation=stored_attempt,
             )
             if stored is not None:
-                return stored
+                return cast(DreameLawnMowerPointCloudDownload, stored)
 
     accepted_extensions = _POINT_CLOUD_OBJECT_EXTENSIONS
     baseline_identity = None
