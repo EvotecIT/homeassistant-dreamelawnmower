@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 import logging
 from time import monotonic
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .const import CONF_MAP_BACKGROUND, DEFAULT_MAP_BACKGROUND
 from .control_options import active_map_index
 from .dreame_lawn_mower_client.map_inventory import _app_map_inventory_identity
 from .dreame_lawn_mower_client.real_scene import RealSceneImage, async_fetch_real_scene
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
 
 _LOGGER = logging.getLogger(__name__)
 _REFRESH_SECONDS = 30 * 60
@@ -71,7 +74,8 @@ class RealSceneCache:
             return self._task
         if self._checked_at and monotonic() - self._checked_at < self._retry_seconds:
             return None
-        self._task = self.coordinator.hass.async_create_task(
+        hass: HomeAssistant = self.coordinator.hass
+        self._task = hass.async_create_task(
             self._load(context), "dreame-lawn-mower-real-scene",
         )
         self._task.add_done_callback(self._finished)

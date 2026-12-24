@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -2879,7 +2879,10 @@ class DreameLawnMowerCoordinator(
             getattr(self, "_last_map_switch_event_at", None),
         )
         loop = asyncio.get_running_loop()
-        task = getattr(self, "_batch_schedule_read_task", None)
+        task = cast(
+            asyncio.Task[dict[str, Any]] | None,
+            getattr(self, "_batch_schedule_read_task", None),
+        )
         completed_at = getattr(self, "_batch_schedule_read_completed_at", None)
         reusable_result = (
             task is not None
