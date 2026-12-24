@@ -13,7 +13,7 @@ code can be reused outside Home Assistant.
 From this repository:
 
 ```bash
-python -m pip install -e .[test]
+python -m pip install -e '.[test]'
 ```
 
 Then import the public package:
@@ -21,6 +21,30 @@ Then import the public package:
 ```python
 from dreame_lawn_mower_client import DreameLawnMowerClient
 ```
+
+## Legacy MiIO compatibility
+
+The default installation supports Dreamehome and MOVAhome accounts without
+`python-miio`. The Home Assistant integration uses the cloud protocol for
+mower commands. A local XP2P camera stream uses a separate transport and
+does not require the MiIO extra.
+
+Only scripts using the legacy `DreameMowerDeviceProtocol` class or setting
+MiIO credentials on the internal protocol facade need this extra. From a
+checkout, install it in the script's Python environment.
+
+```bash
+python -m pip install '.[miio]'
+```
+
+The previous explicit class import loads the transport on demand. The extra
+does not add a local mower control mode to Home Assistant. Missing MiIO raises
+`ModuleNotFoundError` when the legacy transport is requested.
+
+For direct users of the legacy adapter, `disconnect()` closes its asynchronous
+queue. Previously accepted requests drain. A later `send_async` invokes the
+callback immediately with `None`, or raises `DeviceException` if no callback
+was supplied. Create a new adapter to send more queued requests.
 
 ## HTTP Sessions
 

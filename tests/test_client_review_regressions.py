@@ -17,7 +17,7 @@ import pytest
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
     client_mqtt_connection,
     mqtt_tls,
-    protocol,
+    protocol_cloud,
 )
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.client import (
     _normalize_cloud_firmware_check,
@@ -346,7 +346,7 @@ def test_cloud_presence_reuses_native_result_until_refresh_interval(monkeypatch)
 
 def test_cloud_mqtt_client_trusts_vendor_ca_with_verified_tls(monkeypatch) -> None:
     mqtt_clients = []
-    constructor = signature(protocol.mqtt_client.Client)
+    constructor = signature(protocol_cloud.mqtt_client.Client)
 
     class _MqttClient:
         def __init__(self, *args, **kwargs) -> None:
@@ -374,9 +374,9 @@ def test_cloud_mqtt_client_trusts_vendor_ca_with_verified_tls(monkeypatch) -> No
         def loop_start(self) -> None:
             pass
 
-    monkeypatch.setattr(protocol.mqtt_client, "Client", _MqttClient)
+    monkeypatch.setattr(protocol_cloud.mqtt_client, "Client", _MqttClient)
 
-    cloud = protocol.DreameMowerDreameHomeCloudProtocol(
+    cloud = protocol_cloud.DreameMowerDreameHomeCloudProtocol(
         "user@example.invalid",
         "secret",
         "eu",

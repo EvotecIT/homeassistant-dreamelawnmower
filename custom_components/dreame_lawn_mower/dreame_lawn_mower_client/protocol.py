@@ -3,41 +3,10 @@
 from __future__ import annotations
 
 import logging
-import random
-import hashlib
-import json
-import base64
-import hmac
-import requests
-import zlib
-import queue
 from collections.abc import Callable
-from threading import Thread, Timer
-from time import sleep
-import time
-import locale
-from datetime import datetime
-from paho.mqtt import client as mqtt_client
-from typing import Any, Dict, Mapping, Optional, Tuple
-from Crypto.Cipher import ARC4
-from miio.miioprotocol import MiIOProtocol
+from typing import TYPE_CHECKING, Any
 
 from .exceptions import DeviceException
-from .protocol_queue import RequestQueue, ResponseCallback, run_callback_queue
-from .const import DREAME_STRINGS, MOVA_STRINGS
-from .deadline import DeadlineExceededError, run_with_deadline
-from .mqtt_tls import create_cloud_mqtt_ssl_context
-
-_LOGGER = logging.getLogger(__name__)
-_TX_VIDEO_API_PATH = "/dreame-third-video/tx/"
-_REDACTED_TX_VIDEO_PAYLOAD = "<redacted TX video payload>"
-_INTERIM_FILE_API_PATH = "/dreame-user-iot/iotfile/getDownloadUrl"
-_REDACTED_INTERIM_FILE_PAYLOAD = "<redacted interim file payload>"
-_REDACTED_APP_ACTION_RESPONSE = "<redacted app action response>"
-_DEADLINE_RESPONSE_CHUNK_BYTES = 8 * 1024
-_MAX_DEADLINE_RESPONSE_BYTES = 1024 * 1024
-
-
 from .protocol_cloud import (
     DreameMowerDreameHomeCloudProtocol,
     _app_action_response_log_value,
@@ -46,46 +15,21 @@ from .protocol_cloud import (
     _read_cloud_response_text_with_deadline,
     _set_cloud_response_timeout,
 )
+from .protocol_queue import ResponseCallback
 
-class DreameMowerDeviceProtocol(MiIOProtocol):
-    def __init__(self, ip: str, token: str) -> None:
-        super().__init__(ip, token, 0, 0, True, 2)
-        self._queue = RequestQueue()
-        self._thread: Thread | None = None
-        self.set_credentials(ip, token)
+if TYPE_CHECKING:
+    from .protocol_miio import DreameMowerDeviceProtocol as DreameMowerDeviceProtocol
 
-    def _api_task(self) -> None:
-        run_callback_queue(self._queue, self.send, _LOGGER)
+_LOGGER = logging.getLogger(__name__)
 
-    def send_async(
-        self,
-        callback: ResponseCallback | None,
-        command: str,
-        parameters: Any = None,
-        retry_count: int = 2,
-    ) -> None:
-        if self._thread is None:
-            self._thread = Thread(target=self._api_task, daemon=True)
-            self._thread.start()
 
-        self._queue.put((callback, command, parameters, retry_count))
+def __getattr__(name: str) -> object:
+    """Keep the original explicit import available without loading MiIO for cloud."""
+    if name == "DreameMowerDeviceProtocol":
+        from .protocol_miio import DreameMowerDeviceProtocol
 
-    def set_credentials(self, ip: str, token: str | None) -> None:
-        token_bytes = bytes.fromhex(token or 32 * "0")
-        if self.ip != ip or self.token != token_bytes:
-            self.ip = ip
-            self.port = 54321
-            self.token = token_bytes
-            self._discovered = False
-
-    @property
-    def connected(self) -> bool:
-        return self._discovered
-
-    def disconnect(self) -> None:
-        self._discovered = False
-        if self._thread:
-            self._queue.stop()
+        return DreameMowerDeviceProtocol
+    raise AttributeError(name)
 
 
 class DreameMowerProtocol:
@@ -123,15 +67,17 @@ class DreameMowerProtocol:
     def set_credentials(
         self, ip: str, token: str, mac: str | None = None, account_type: str = "mi"
     ) -> None:
-        self._mac = mac
-        self._account_type = account_type
         if ip and token and account_type == "mi":
             if self.device:
                 self.device.set_credentials(ip, token)
             else:
+                from .protocol_miio import DreameMowerDeviceProtocol
+
                 self.device = DreameMowerDeviceProtocol(ip, token)
         else:
             self.device = None
+        self._mac = mac
+        self._account_type = account_type
 
     def connect(
         self,

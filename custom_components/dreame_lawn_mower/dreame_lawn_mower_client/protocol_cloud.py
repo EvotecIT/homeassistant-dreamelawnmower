@@ -20,7 +20,6 @@ from datetime import datetime
 from paho.mqtt import client as mqtt_client
 from typing import TYPE_CHECKING, Any, Dict, Mapping, NotRequired, Optional, Tuple, TypeVar, TypedDict
 from Crypto.Cipher import ARC4
-from miio.miioprotocol import MiIOProtocol
 
 from .exceptions import (
     DeviceException, DreameLawnMowerCloudAPIError, DreameLawnMowerConnectionError,
