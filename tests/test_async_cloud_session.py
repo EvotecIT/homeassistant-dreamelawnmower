@@ -1494,10 +1494,12 @@ def test_device_info_deadline_includes_executor_queue(monkeypatch):
     )
     strings = cloud_strings("dreame")
     release_worker = Event()
+    requests = []
 
     async def handler(request):
         if request.path == strings[17]:
             return web.json_response(login_response(strings))
+        requests.append(request.path)
         return web.json_response({"code": 0, "data": {"did": "42"}})
 
     async def scenario():
@@ -1515,9 +1517,11 @@ def test_device_info_deadline_includes_executor_queue(monkeypatch):
             )
             try:
                 with pytest.raises(
-                    DreameLawnMowerConnectionError, match="timed out",
+                    DreameLawnMowerConnectionError,
+                    match="timed out waiting for device state",
                 ):
-                    await asyncio.wait_for(client.async_get_cloud_device_info(), 30)
+                    await asyncio.wait_for(client.async_get_cloud_device_info(), 10)
+                assert len(requests) == 1
                 assert not occupied.done()
                 assert client._device is None
             finally:
