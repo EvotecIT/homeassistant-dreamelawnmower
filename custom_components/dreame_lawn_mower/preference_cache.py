@@ -106,19 +106,18 @@ def retire_replaced_map_confirmations(
     pending: Sequence[PendingPreferenceConfirmation],
     previous_revisions: Mapping[int, str],
     current_revisions: Mapping[int, str],
-    *,
-    switched_at: datetime,
 ) -> list[PendingPreferenceConfirmation]:
-    """Drop older writes unless their slot still holds the same garden."""
+    """Keep only writes whose slot still holds the same garden after a switch.
+
+    When a write finished says nothing about the garden it was confirmed for,
+    because the mower may still answer for the previous one.
+    """
     return [
         item
         for item in pending
-        if item.confirmed_at > switched_at
-        or (
-            item.map_index in current_revisions
-            and previous_revisions.get(item.map_index)
-            == current_revisions[item.map_index]
-        )
+        if item.map_index in current_revisions
+        and previous_revisions.get(item.map_index)
+        == current_revisions[item.map_index]
     ]
 
 

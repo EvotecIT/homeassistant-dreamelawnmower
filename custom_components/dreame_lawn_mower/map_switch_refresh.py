@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import UTC, datetime
 from time import monotonic
 from typing import TYPE_CHECKING
 
@@ -46,7 +45,6 @@ def observe_map_switch(
     coordinator._last_map_switch_event_at = observed
     coordinator._map_switch_pending_event = observed
     coordinator._map_switch_inventory_pending_event = observed
-    coordinator._map_switch_observed_at = datetime.now(UTC)
     coordinator._map_switch_settle_until = monotonic() + MAP_SWITCH_SETTLE_SECONDS
     preview = getattr(coordinator, "map_restart_preview", None)
     if preview is not None:

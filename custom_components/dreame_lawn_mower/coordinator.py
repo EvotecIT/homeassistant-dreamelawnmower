@@ -542,7 +542,6 @@ class DreameLawnMowerCoordinator(
         # Shared by the map cameras and the interactive map API.
         self.real_scene: RealSceneImage | None = None
         self._last_map_switch_event_at: float | None = None
-        self._map_switch_observed_at: datetime | None = None
         self._map_switch_inventory_pending_event: float | None = None
         self._map_switch_pending_event: float | None = None
         self._map_switch_previous_index: int | None = None
@@ -2361,6 +2360,12 @@ class DreameLawnMowerCoordinator(
         )
         async with self._preference_write_lock:
             switch_event = getattr(self, "_last_map_switch_event_at", None)
+            switch_unsettled = (
+                getattr(self, "_map_switch_inventory_pending_event", None) is not None
+            )
+            revision = advertised_map_revisions(getattr(self, "app_maps", None)).get(
+                map_index
+            )
             try:
                 result = await self.client.async_plan_app_mowing_preference_update(
                     map_index=map_index,
@@ -2397,10 +2402,18 @@ class DreameLawnMowerCoordinator(
                 raise
             self.last_preference_write_result = result
             if execute:
+                switched = switch_unsettled or switch_event != getattr(
+                    self, "_last_map_switch_event_at", None
+                )
+                # An inventory that is still due checks the garden once more.
+                same_garden = revision is not None and revision == (
+                    advertised_map_revisions(getattr(self, "app_maps", None)).get(
+                        map_index
+                    )
+                )
                 await self._async_reconcile_mowing_preference_write(
                     confirmed_result=result,
-                    map_switched=switch_event
-                    != getattr(self, "_last_map_switch_event_at", None),
+                    garden_uncertain=switched and not same_garden,
                 )
             else:
                 self.async_update_listeners()
@@ -2410,7 +2423,7 @@ class DreameLawnMowerCoordinator(
         self,
         *,
         confirmed_result: Mapping[str, Any] | None = None,
-        map_switched: bool = False,
+        garden_uncertain: bool = False,
         suppress_errors: bool = False,
     ) -> None:
         """Refresh coordinator state after a possibly applied preference write."""
@@ -2444,7 +2457,7 @@ class DreameLawnMowerCoordinator(
                 confirmed_at=confirmed_at,
             )
             reconciled = None
-            if map_switched:
+            if garden_uncertain:
                 # The slot may hold another garden now. The write still replaces
                 # older ones, but only a new read can tell the current values.
                 self._pending_preference_confirmations = [
@@ -3193,15 +3206,12 @@ class DreameLawnMowerCoordinator(
         self.app_maps_refreshed_at = now
         self.app_maps_refresh_succeeded = payload.get("map_list_valid") is True
         if self.app_maps_refresh_succeeded:
-            switched_at = getattr(self, "_map_switch_observed_at", None)
-            if switched_at is not None:
-                self._map_switch_observed_at = None
+            if getattr(self, "_map_switch_inventory_pending_event", None) is not None:
                 self._pending_preference_confirmations = (
                     retire_replaced_map_confirmations(
                         getattr(self, "_pending_preference_confirmations", []),
                         previous_revisions,
                         advertised_map_revisions(payload),
-                        switched_at=switched_at,
                     )
                 )
             self._map_switch_inventory_pending_event = None
