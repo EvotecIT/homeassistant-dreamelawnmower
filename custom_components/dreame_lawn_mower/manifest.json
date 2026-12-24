@@ -32,5 +32,5 @@
     "quickjs-ng==0.18.0.2",
     "paho-mqtt"
   ],
-  "version": "0.2.210"
+  "version": "0.2.211"
 }
