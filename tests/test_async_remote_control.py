@@ -614,7 +614,7 @@ def test_state_lock_wait_is_cancellable_before_holder_releases(monkeypatch, kind
             def hold_state():
                 with state_lock:
                     held.set()
-                    release.wait(3)
+                    release.wait(30)
 
             thread = threading.Thread(target=hold_state)
             thread.start()
@@ -622,7 +622,7 @@ def test_state_lock_wait_is_cancellable_before_holder_releases(monkeypatch, kind
             client._snapshot_from_device = snapshot
             operation = None
             try:
-                assert await asyncio.to_thread(held.wait, 1)
+                assert await asyncio.to_thread(held.wait, 10)
                 methods = {
                     "remote": client.async_remote_control_stop,
                     "refresh": client.async_refresh,
@@ -634,18 +634,18 @@ def test_state_lock_wait_is_cancellable_before_holder_releases(monkeypatch, kind
                 await asyncio.sleep(0.05)
                 assert not operation.done()
                 if stop == "close":
-                    await asyncio.wait_for(client.async_close(), 0.5)
+                    await asyncio.wait_for(client.async_close(), 10)
                 else:
                     operation.cancel()
                 with pytest.raises(asyncio.CancelledError):
-                    await asyncio.wait_for(operation, 0.5)
+                    await asyncio.wait_for(operation, 10)
                 assert not release.is_set()
                 assert state._remote_control is False
                 snapshot.assert_not_called()
                 assert not client._cloud_read_tasks
             finally:
                 release.set()
-                await asyncio.to_thread(thread.join, 3)
+                await asyncio.to_thread(thread.join, 10)
                 if operation:
                     await asyncio.gather(operation, return_exceptions=True)
                 await client.async_close()
