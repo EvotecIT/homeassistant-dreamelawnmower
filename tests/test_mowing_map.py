@@ -13,6 +13,7 @@ from PIL import Image
 
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
     client_mowing_map,
+    map_geometry,
     mowing_map_geometry,
 )
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.map_visuals import (
@@ -483,6 +484,21 @@ def test_geometry_labels_reuse_zone_names_and_bound_other_searches(monkeypatch):
         assert zones[label.zone_id]["label"] == pytest.approx(
             scene.projection.point_exact(label.label_x, label.label_y), abs=1.5
         )
+
+
+def test_a_label_stays_out_of_a_notch_that_thinning_removes():
+    notch = (
+        (0, 0), (500, 0), (1000, 0), (1000, 500), (1000, 1000), (875, 1000),
+        (750, 1000), (500, 100), (250, 1000), (125, 1000), (0, 1000),
+        *((0, 18 * k) for k in range(54, 0, -1)),
+    )
+    spot = DreameLawnMowerVectorZone(1, notch)
+    scene = build_mowing_map_scene(
+        replace(garden(), spot_areas=(spot,)), style=map_render_style()
+    )
+    label = json.loads(scene.geometry_json)["spots"][0]["label"]
+    outline = [scene.projection.point(x, y) for x, y in notch]
+    assert map_geometry._signed_boundary_distance(label, outline) >= 0
 
 
 def test_an_edge_change_alone_publishes_a_new_revision():

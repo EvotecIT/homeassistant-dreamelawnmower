@@ -605,7 +605,7 @@ def test_scene_shares_the_settings_that_apply_to_each_zone(monkeypatch, mode, ex
         view = module.MowingMapView(api)
         shared = json.loads((await view.get({}, "entry")).body)
         # These may still describe the garden that used this map slot before.
-        coordinator.preferences_await_map_switch = True
+        coordinator._maps_with_current_preferences = {1}
         waiting = json.loads((await view.get({}, "entry")).body)
         return shared["zone_settings"], waiting["zone_settings"]
 

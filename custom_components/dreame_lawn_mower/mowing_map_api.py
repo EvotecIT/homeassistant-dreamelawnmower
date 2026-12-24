@@ -388,9 +388,10 @@ def _zone_settings_payload(
     """Share each zone's saved cutting height and the stripes it will leave.
 
     A replaced garden can reuse the map slot and zone IDs of the old one, so
-    nothing is shared until the settings were read again after a map switch.
+    nothing is shared until its settings were read again after a map switch.
     """
-    if getattr(coordinator, "preferences_await_map_switch", False):
+    current = getattr(coordinator, "_maps_with_current_preferences", None)
+    if current is not None and scene.map_index not in current:
         return {}
     settings = zone_mowing_settings(
         getattr(coordinator, "batch_device_data", None), scene.map_index

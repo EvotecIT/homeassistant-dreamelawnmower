@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .map_geometry import Point, polygon_label_point
+from .map_geometry import Point, _signed_boundary_distance, polygon_label_point
 from .map_projection import MapProjection
 from .vector_map import DreameLawnMowerVectorMap, DreameLawnMowerVectorZone
 
@@ -38,10 +38,12 @@ def mowing_map_geometry_json(
     ) -> dict[str, Any]:
         if label is None:
             # The search visits every edge many times, so thin detailed outlines.
-            step = -(-len(shape.points) // MAX_LABEL_POINTS)
-            label = polygon_label_point(
-                [projection.point(x, y) for x, y in shape.points[::step]]
-            )
+            outline = [projection.point(x, y) for x, y in shape.points]
+            step = -(-len(outline) // MAX_LABEL_POINTS)
+            label = polygon_label_point(outline[::step])
+            # A thinned outline can lose a notch that the label then lands in.
+            if step > 1 and _signed_boundary_distance(label, outline) < 0:
+                label = outline[0]
         return {
             "id": shape.zone_id,
             "name": shape.name,

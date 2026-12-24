@@ -69,7 +69,7 @@ with very detailed edges publish their lawns without the edge outlines.
 `zone_settings` lists the saved cutting height and mowing direction for each zone
 ID, or under `all` when the map uses one setting for the whole garden.
 `stripe_angle` is that direction turned to match the displayed map. After a map
-switch it stays empty until the mower's settings have been read again.
+switch it stays empty until that map's settings have been read again.
 
 ## Geographic alignment and derived location
 

@@ -8,6 +8,9 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 from custom_components.dreame_lawn_mower import map_switch_refresh as refresh
+from custom_components.dreame_lawn_mower.preference_cache import (
+    PendingPreferenceConfirmation,
+)
 from custom_components.dreame_lawn_mower.schedule_cache import ScheduleActionReadBackoff
 from tests.test_runtime_map_identity import _coordinator
 
@@ -392,51 +395,75 @@ def test_new_switch_does_not_reuse_shared_batch_request_with_same_map_hint():
     asyncio.run(scenario())
 
 
-def test_settings_of_a_switched_garden_wait_for_a_complete_read():
-    def preferences(height):
-        return {
-            "available": True,
-            "errors": [],
-            "maps": [
-                {
-                    "idx": 3,
-                    "available": True,
-                    "mode": 0,
-                    "mode_name": "global",
-                    "area_count": 1,
-                    "preferences": [
-                        {"map_index": 3, "area_id": 0, "mowing_height_cm": height}
-                    ],
-                }
-            ],
-        }
+def _preferences(*heights):
+    return {
+        "available": True,
+        "errors": [],
+        "maps": [
+            {
+                "idx": index,
+                "available": True,
+                "mode": 0,
+                "mode_name": "global",
+                "area_count": 1,
+                "preferences": [
+                    {"map_index": index, "area_id": 0, "mowing_height_cm": height}
+                ],
+            }
+            for index, height in heights
+        ],
+    }
 
+
+@pytest.mark.parametrize("path", ["preferences", "batch"])
+def test_settings_wait_for_their_own_map_to_be_read_after_a_switch(path):
     async def scenario():
         coordinator = _coordinator()
         coordinator._preference_write_lock = asyncio.Lock()
         coordinator.async_update_listeners = Mock()
-        coordinator.batch_device_data = {"batch_mowing_preferences": preferences(6.0)}
+        coordinator.schedules = {}
         coordinator.app_maps = {
             "current_map_index": 3, "map_list_valid": True,
-            "maps": [{"idx": 3, "created": True, "available": True}],
+            "maps": [
+                {"idx": index, "created": True, "available": True} for index in (2, 3)
+            ],
         }
+        old = _preferences((2, 6.0), (3, 6.0))
+        coordinator.batch_device_data = {"batch_mowing_preferences": old}
         _switch(coordinator)
         coordinator._map_switch_pending_event = None
         coordinator._map_switch_inventory_pending_event = None
 
-        # A failed read keeps the previous garden's payload, still marked as such.
-        coordinator._async_get_current_mowing_preferences = AsyncMock(
-            return_value=(preferences(6.0), None, None)
-        )
-        await coordinator.async_refresh_mowing_preferences(source="test")
-        assert coordinator.preferences_await_map_switch is True
+        async def read(published, batch):
+            if path == "batch":
+                coordinator._async_fetch_batch_device_data = AsyncMock(
+                    return_value=({}, published, {}, 0, None, batch)
+                )
+                await coordinator.async_refresh_batch_device_data(force=True)
+            else:
+                coordinator._async_get_current_mowing_preferences = AsyncMock(
+                    return_value=(published, None, batch)
+                )
+                await coordinator.async_refresh_mowing_preferences(source="test")
 
-        fresh = preferences(4.0)
-        coordinator._async_get_current_mowing_preferences.return_value = (
-            fresh, None, fresh
-        )
-        await coordinator.async_refresh_mowing_preferences(source="test")
-        assert coordinator.preferences_await_map_switch is False
-        assert coordinator.batch_device_data["batch_mowing_preferences"] == fresh
+        # A failed read retains the previous garden's settings for both maps.
+        await read(old, None)
+        assert coordinator._maps_with_current_preferences == set()
+
+        # Another map that keeps failing does not hold back the displayed one.
+        mixed = _preferences((2, 6.0), (3, 4.0))
+        fresh = _preferences((3, 4.0))
+        coordinator._pending_preference_confirmations = [
+            PendingPreferenceConfirmation(
+                confirmed_at=datetime.now(UTC) + timedelta(hours=1),
+                map_index=3, area_id=0, field="mowing_height_cm",
+                values={"mowing_height_cm": 6.0}, version_values={},
+            )
+        ]
+        await read(mixed, fresh)
+        assert coordinator._maps_with_current_preferences == set()
+        coordinator._pending_preference_confirmations = []
+        await read(mixed, fresh)
+        assert coordinator._maps_with_current_preferences == {3}
 
     asyncio.run(scenario())

@@ -522,8 +522,9 @@ class DreameLawnMowerCoordinator(
         self._preference_read_generation = 0
         self._published_preference_read_generation = 0
         self._published_preference_read_complete = False
-        # Cached preferences may describe the garden from before a map switch.
-        self.preferences_await_map_switch = False
+        # Maps whose preferences were read after the last map switch. Others may
+        # still describe the previous garden. None until a switch is announced.
+        self._maps_with_current_preferences: set[int] | None = None
         self._active_preference_read_generations: set[int] = set()
         self._device_settings_write_lock = asyncio.Lock()
         self._device_refresh_lock = asyncio.Lock()
@@ -2322,6 +2323,11 @@ class DreameLawnMowerCoordinator(
                     preference_read_generation,
                     complete=preference_refresh_complete,
                 )
+                self._confirm_map_preferences(
+                    batch_mowing_preferences,
+                    direct_mowing_preferences,
+                    batch_convergence_preferences,
+                )
             if (
                 batch_schedule is not self.schedules
                 and self._schedule_refresh_is_current(schedule_generation)
@@ -2543,6 +2549,11 @@ class DreameLawnMowerCoordinator(
                     complete=preference_refresh_complete,
                 )
                 self.batch_device_data = payload
+                self._confirm_map_preferences(
+                    preferences,
+                    direct_preferences,
+                    batch_convergence_preferences,
+                )
                 if preference_refresh_complete:
                     return preferences
                 self.batch_device_data_refreshed_at = None
@@ -2605,8 +2616,32 @@ class DreameLawnMowerCoordinator(
         if generation >= getattr(self, "_published_preference_read_generation", 0):
             self._published_preference_read_generation = generation
             self._published_preference_read_complete = complete
-            if complete:
-                self.preferences_await_map_switch = False
+
+    def _confirm_map_preferences(
+        self,
+        published: Mapping[str, Any],
+        direct_preferences: Mapping[str, Any] | None,
+        batch_preferences: Mapping[str, Any] | None,
+    ) -> None:
+        """Trust each map again once its own read after a switch is complete."""
+        current = getattr(self, "_maps_with_current_preferences", None)
+        if current is None:
+            return
+        # A pending write may have been confirmed for the previous garden.
+        pending = {
+            item.map_index
+            for item in getattr(self, "_pending_preference_confirmations", [])
+        }
+        current.update(
+            map_index
+            for map_index in _mowing_preference_map_indices(published)
+            if map_index not in pending
+            and _mowing_preference_refresh_read_complete(
+                direct_preferences,
+                batch_preferences,
+                expected_map_indices=(map_index,),
+            )
+        )
 
     def _finish_preference_read(self, generation: int) -> None:
         """Mark a preference read as unable to publish further state."""
