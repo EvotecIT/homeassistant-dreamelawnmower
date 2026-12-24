@@ -57,6 +57,20 @@ they do not silently substitute another saved map. Identical source images reuse
 the existing JPEG conversion, and requested image sizes use a bounded cache of
 resized JPEGs.
 
+## Garden shapes for dashboards
+
+The mowing map scene that cards read also carries `geometry_path`: an
+authenticated address with the outlines of lawns, edges, saved spots, forbidden
+areas, paths and the dock, in the same pixel coordinates as the map background.
+It belongs to one `revision` and answers with a conflict once the map changes, so
+a card never combines shapes from one map with the position from another. Maps
+with very detailed edges publish their lawns without the edge outlines.
+
+`zone_settings` lists the saved cutting height and mowing direction for each zone
+ID, or under `all` when the map uses one setting for the whole garden.
+`stripe_angle` is that direction turned to match the displayed map. After a map
+switch it stays empty until that map's settings have been read again.
+
 ## Geographic alignment and derived location
 
 Lawn Mower Card can align the mower map with a street or satellite background.

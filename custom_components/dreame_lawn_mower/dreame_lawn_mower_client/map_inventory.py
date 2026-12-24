@@ -57,6 +57,21 @@ def map_revision_hash(value: Any) -> str | None:
     )
 
 
+def advertised_map_revisions(app_maps: Any) -> dict[int, str]:
+    """Return the revision each created map slot advertises, where it has one."""
+    entries = app_maps.get("maps") if isinstance(app_maps, Mapping) else None
+    revisions: dict[int, str] = {}
+    for entry in entries if isinstance(entries, list) else ():
+        if not isinstance(entry, Mapping) or type(entry.get("idx")) is not int:
+            continue
+        info = entry.get("info")
+        revision = map_revision_hash(
+            info.get("hash") if isinstance(info, Mapping) else None
+        )
+        if entry.get("created") is True and revision is not None:
+            revisions[entry["idx"]] = revision
+    return revisions
+
 
 def selected_map_revision(app_maps: Any, map_index: Any) -> str | None:
     """Require one current verified slot and an unambiguous revision hash."""
