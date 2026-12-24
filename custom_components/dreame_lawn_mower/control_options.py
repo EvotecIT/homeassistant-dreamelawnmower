@@ -551,6 +551,38 @@ def spot_center(value: Mapping[str, Any]) -> tuple[int, int] | None:
     )
 
 
+def zone_mowing_settings(
+    batch_device_data: Mapping[str, Any] | None, map_index: int
+) -> dict[str, tuple[float | None, int | None]]:
+    """Return saved (height cm, direction degrees) by zone ID for one map.
+
+    A map in Global mode has one record for the whole garden, under ``"all"``.
+    """
+    for entry in _batch_preference_maps(batch_device_data):
+        if entry.get("idx") != map_index:
+            continue
+        mode = str(entry.get("mode_name") or "").strip().casefold()
+        preferences = entry.get("preferences")
+        if mode not in ("global", "custom") or not isinstance(preferences, Sequence):
+            return {}
+        result: dict[str, tuple[float | None, int | None]] = {}
+        for item in preferences:
+            area_id = item.get("area_id") if isinstance(item, Mapping) else None
+            if not isinstance(area_id, int) or isinstance(area_id, bool):
+                continue
+            # Area 0 is the whole garden; 200 and above are edge records.
+            if (area_id != 0) if mode == "global" else not 0 < area_id < 200:
+                continue
+            height = item.get("mowing_height_cm")
+            direction = item.get("mowing_direction_degrees")
+            result["all" if mode == "global" else str(area_id)] = (
+                float(height) if isinstance(height, int | float) and height else None,
+                direction if isinstance(direction, int) else None,
+            )
+        return result
+    return {}
+
+
 def _batch_preference_maps(
     batch_device_data: Mapping[str, Any] | None,
 ) -> list[Mapping[str, Any]]:

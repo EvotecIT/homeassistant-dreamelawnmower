@@ -12,6 +12,7 @@ from typing import Any, cast
 from .map_projection import MapProjection, vector_map_projection
 from .map_visuals import MapRenderStyle
 from .models import DreameLawnMowerStatusBlob
+from .mowing_map_geometry import mowing_map_geometry_json
 from .position_tracking import (
     POSITION_MAX_AGE_SECONDS,
     MowerPosition,
@@ -69,6 +70,8 @@ class MowingMapScene:
     image_png_unlabeled: bytes = b""
     zone_labels: tuple[ZoneLabel, ...] = ()
     reported_track_segments: tuple[tuple[tuple[int, int], ...], ...] = ()
+    # Serialized shapes for cards that draw the garden themselves.
+    geometry_json: bytes = b""
 
     def contains(self, x: Any, y: Any) -> bool:
         """Accept finite native coordinates inside this map's bounding box."""
@@ -138,7 +141,9 @@ def build_mowing_map_scene(
             ZoneLabel(zone.zone_id, zone.name, round(native_x), round(native_y))
         )
     identity = f"{vector_map.map_index}:{vector_map.map_id}:{style.rotation}:".encode()
-    revision = hashlib.sha256(identity + image_png).hexdigest()
+    # Edges and areas can change without changing a pixel of the background.
+    geometry_json = mowing_map_geometry_json(background, projection)
+    revision = hashlib.sha256(identity + image_png + geometry_json).hexdigest()
     return MowingMapScene(
         revision,
         vector_map.map_index,
@@ -151,6 +156,7 @@ def build_mowing_map_scene(
         vector_map.charger,
         image_png_unlabeled,
         tuple(zone_labels),
+        geometry_json=geometry_json,
     )
 
 

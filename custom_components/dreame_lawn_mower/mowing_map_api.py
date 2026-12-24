@@ -24,7 +24,7 @@ from .const import (
     DEFAULT_MAP_LABEL_SCALE,
     DOMAIN,
 )
-from .control_options import active_map_index
+from .control_options import active_map_index, zone_mowing_settings
 from .dreame_lawn_mower_client.map_inventory import (
     _app_map_inventory_identity,
     selected_map_revision,
@@ -32,6 +32,7 @@ from .dreame_lawn_mower_client.map_inventory import (
 from .dreame_lawn_mower_client.map_projection import MapProjection
 from .dreame_lawn_mower_client.map_visuals import map_marker_image_path
 from .dreame_lawn_mower_client.mowing_map import MowingMapScene
+from .dreame_lawn_mower_client.mowing_map_geometry import stripe_angle
 from .dreame_lawn_mower_client.real_scene import RealSceneImage, paint_real_scene
 from .dreame_lawn_mower_client.zone_mowing_history import (
     lineage_render_matches_history,
@@ -357,6 +358,12 @@ class MowingMapView(HomeAssistantView):
                 "real_scene_path": _real_scene_path(entry_id, entry),
                 "projection": projection_payload(scene.projection),
                 "zones": [label.as_dict() for label in scene.zone_labels],
+                "geometry_path": (
+                    f"{mowing_map_api_path(entry_id)}/geometry/{scene.revision}"
+                    if scene.geometry_json
+                    else None
+                ),
+                "zone_settings": _zone_settings_payload(entry.coordinator, scene),
                 "georeference": _georeference_payload(
                     entry.coordinator, scene.map_index
                 ),
@@ -373,6 +380,27 @@ def projection_payload(projection: MapProjection) -> dict[str, Any]:
     by ``rotation`` degrees. Native X is mirrored by the renderer.
     """
     return asdict(projection)
+
+
+def _zone_settings_payload(
+    coordinator: Any, scene: MowingMapScene
+) -> dict[str, dict[str, Any]]:
+    """Share each zone's saved cutting height and the stripes it will leave."""
+    settings = zone_mowing_settings(
+        getattr(coordinator, "batch_device_data", None), scene.map_index
+    )
+    return {
+        zone: {
+            "height_cm": height,
+            "direction": direction,
+            "stripe_angle": (
+                stripe_angle(direction, scene.projection.rotation)
+                if direction is not None
+                else None
+            ),
+        }
+        for zone, (height, direction) in settings.items()
+    }
 
 
 def _georeference_payload(
@@ -410,6 +438,37 @@ class MowingMapBackgroundView(HomeAssistantView):
         return web.Response(
             body=background_image(entry.scene, request),
             content_type="image/png",
+            headers=_HEADERS,
+        )
+
+
+class MowingMapGeometryView(HomeAssistantView):
+    """Serve the garden shapes that belong to one advertised background."""
+
+    url = f"{MOWING_MAP_API_PATH}/{{entry_id}}/geometry/{{revision}}"
+    name = "api:dreame_lawn_mower:mowing_map_geometry"
+    requires_auth = True
+
+    def __init__(self, api: MowingMapAPI) -> None:
+        self._api = api
+
+    async def get(
+        self, request: web.Request, entry_id: str, revision: str
+    ) -> web.Response:
+        coordinator = self._api.authorize(request, entry_id)
+        entry = self._api._cache.get(entry_id)
+        if (
+            entry is None
+            or entry.coordinator is not coordinator
+            or entry.context != self._api.context(coordinator)
+            or entry.scene.revision != revision
+        ):
+            raise web.HTTPConflict(text="Refresh the map scene before its shapes.")
+        if not entry.scene.geometry_json:
+            raise web.HTTPNotFound(headers=_HEADERS)
+        return web.Response(
+            body=entry.scene.geometry_json,
+            content_type="application/json",
             headers=_HEADERS,
         )
 
@@ -509,6 +568,7 @@ def async_setup_mowing_map_api(hass: HomeAssistant) -> MowingMapAPI:
     api = MowingMapAPI(hass)
     hass.http.register_view(MowingMapView(api))
     hass.http.register_view(MowingMapBackgroundView(api))
+    hass.http.register_view(MowingMapGeometryView(api))
     hass.http.register_view(MowingMapRealSceneView(api))
     domain_data[MOWING_MAP_API_KEY] = api
     return api

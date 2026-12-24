@@ -1,5 +1,7 @@
 """Contracts for stable mowing backgrounds and truthful runtime overlays."""
 
+import json
+import math
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
@@ -25,8 +27,12 @@ from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.mowing_map imp
     build_mowing_map_scene,
     mowing_map_overlay,
 )
+from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.mowing_map_geometry import (  # noqa: E501
+    stripe_angle,
+)
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.vector_map import (
     DreameLawnMowerVectorBoundary,
+    DreameLawnMowerVectorContour,
     DreameLawnMowerVectorMap,
     DreameLawnMowerVectorMowPath,
     DreameLawnMowerVectorZone,
@@ -423,3 +429,57 @@ def test_trail_stays_with_a_recent_last_known_marker_between_pose_packets():
         track_segments=segments, retained_position=last_known(5),
     )
     assert ended["trail"] == []
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_geometry_lands_on_the_background_canvas(rotation):
+    vector = replace(
+        _named_garden(),
+        contours=(
+            DreameLawnMowerVectorContour(
+                contour_id=(1, 0), points=((0, 0), (600, 0), (600, 500)),
+            ),
+            DreameLawnMowerVectorContour(contour_id=(2, 0), points=((0, 0),)),
+        ),
+        charger=(600, 250),
+    )
+    scene = build_mowing_map_scene(vector, style=map_render_style(rotation=rotation))
+    geometry = json.loads(scene.geometry_json)
+
+    assert [zone["id"] for zone in geometry["zones"]] == [1, 2, 3]
+    # An edge without a drawable outline cannot be selected on the map.
+    assert [entry["id"] for entry in geometry["contours"]] == [[1, 0]]
+    assert geometry["zones"][0]["points"][2] == pytest.approx(
+        scene.projection.point_exact(600, 500), abs=0.06
+    )
+    assert geometry["dock"] == pytest.approx(
+        scene.projection.point_exact(600, 250), abs=0.06
+    )
+
+
+def test_an_edge_change_alone_publishes_a_new_revision():
+    contour = DreameLawnMowerVectorContour(
+        contour_id=(1, 0), points=((0, 0), (600, 0), (600, 500)),
+    )
+    before = build_mowing_map_scene(_named_garden(), style=map_render_style())
+    after = build_mowing_map_scene(
+        replace(_named_garden(), contours=(contour,)), style=map_render_style()
+    )
+    assert before.image_png == after.image_png
+    assert before.revision != after.revision
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+@pytest.mark.parametrize("direction", [0, 30, 120])
+def test_stripe_angle_follows_the_projection(direction, rotation):
+    projection = build_mowing_map_scene(
+        garden(), style=map_render_style(rotation=rotation)
+    ).projection
+    theta = math.radians(direction)
+    x1, y1 = projection.point_exact(500, 250)
+    x2, y2 = projection.point_exact(
+        500 - 100 * math.cos(theta), 250 + 100 * math.sin(theta)
+    )
+    drawn = math.degrees(math.atan2(y2 - y1, x2 - x1)) % 180
+    difference = abs(drawn - stripe_angle(direction, rotation)) % 180
+    assert min(difference, 180 - difference) < 1e-6

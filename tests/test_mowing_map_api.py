@@ -527,3 +527,81 @@ def test_scene_json_rechecks_mission_when_marker_lookup_yields(monkeypatch, tmp_
         coordinator.client.mowing_map_runtime_overlay.assert_not_called()
 
     asyncio.run(run())
+
+
+def test_geometry_is_served_only_for_the_advertised_revision(monkeypatch):
+    from dataclasses import replace
+
+    shaped = replace(scene(), geometry_json=b'{"schema_version":1}')
+
+    async def run():
+        async def load(**kwargs):
+            return shaped
+
+        _, coordinator, api = environment(load)
+        coordinator.client.mowing_map_runtime_overlay = Mock(return_value={})
+        monkeypatch.setattr(api, "authorize", lambda request, entry: coordinator)
+        payload = json.loads((await module.MowingMapView(api).get({}, "entry")).body)
+        view = module.MowingMapGeometryView(api)
+        body = (await view.get({}, "entry", "a" * 64)).body
+        with pytest.raises(web.HTTPConflict):
+            await view.get({}, "entry", "b" * 64)
+        coordinator.app_maps["maps"][0]["info"]["hash"] = "garden-b"
+        with pytest.raises(web.HTTPConflict):
+            await view.get({}, "entry", "a" * 64)
+        return payload, body
+
+    payload, body = asyncio.run(run())
+    assert payload["geometry_path"].endswith("/geometry/" + "a" * 64)
+    assert body == shaped.geometry_json
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("global", {"all": {"height_cm": 5.0, "direction": 90, "stripe_angle": 90}}),
+        (
+            "custom",
+            {
+                "1": {"height_cm": 4.5, "direction": 30, "stripe_angle": 30},
+                "2": {"height_cm": None, "direction": None, "stripe_angle": None},
+            },
+        ),
+    ],
+)
+def test_scene_shares_the_settings_that_apply_to_each_zone(monkeypatch, mode, expected):
+    async def run():
+        async def load(**kwargs):
+            return scene()
+
+        _, coordinator, api = environment(load)
+        coordinator.client.mowing_map_runtime_overlay = Mock(return_value={})
+        coordinator.batch_device_data = {
+            "batch_mowing_preferences": {
+                "maps": [
+                    {"idx": 1, "mode_name": "global", "preferences": []},
+                    {
+                        "idx": 0,
+                        "mode_name": mode,
+                        "preferences": [
+                            {
+                                "area_id": 0,
+                                "mowing_height_cm": 5.0,
+                                "mowing_direction_degrees": 90,
+                            },
+                            {
+                                "area_id": 1,
+                                "mowing_height_cm": 4.5,
+                                "mowing_direction_degrees": 30,
+                            },
+                            {"area_id": 2, "mowing_height_cm": 0.0},
+                            {"area_id": 201, "mowing_height_cm": 3.0},
+                        ],
+                    },
+                ]
+            }
+        }
+        monkeypatch.setattr(api, "authorize", lambda request, entry: coordinator)
+        return json.loads((await module.MowingMapView(api).get({}, "entry")).body)
+
+    assert asyncio.run(run())["zone_settings"] == expected
