@@ -602,6 +602,11 @@ def test_scene_shares_the_settings_that_apply_to_each_zone(monkeypatch, mode, ex
             }
         }
         monkeypatch.setattr(api, "authorize", lambda request, entry: coordinator)
-        return json.loads((await module.MowingMapView(api).get({}, "entry")).body)
+        view = module.MowingMapView(api)
+        shared = json.loads((await view.get({}, "entry")).body)
+        # These may still describe the garden that used this map slot before.
+        coordinator.preferences_await_map_switch = True
+        waiting = json.loads((await view.get({}, "entry")).body)
+        return shared["zone_settings"], waiting["zone_settings"]
 
-    assert asyncio.run(run())["zone_settings"] == expected
+    assert asyncio.run(run()) == (expected, {})

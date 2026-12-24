@@ -390,3 +390,53 @@ def test_new_switch_does_not_reuse_shared_batch_request_with_same_map_hint():
         assert not coordinator._batch_schedule_read_tasks
 
     asyncio.run(scenario())
+
+
+def test_settings_of_a_switched_garden_wait_for_a_complete_read():
+    def preferences(height):
+        return {
+            "available": True,
+            "errors": [],
+            "maps": [
+                {
+                    "idx": 3,
+                    "available": True,
+                    "mode": 0,
+                    "mode_name": "global",
+                    "area_count": 1,
+                    "preferences": [
+                        {"map_index": 3, "area_id": 0, "mowing_height_cm": height}
+                    ],
+                }
+            ],
+        }
+
+    async def scenario():
+        coordinator = _coordinator()
+        coordinator._preference_write_lock = asyncio.Lock()
+        coordinator.async_update_listeners = Mock()
+        coordinator.batch_device_data = {"batch_mowing_preferences": preferences(6.0)}
+        coordinator.app_maps = {
+            "current_map_index": 3, "map_list_valid": True,
+            "maps": [{"idx": 3, "created": True, "available": True}],
+        }
+        _switch(coordinator)
+        coordinator._map_switch_pending_event = None
+        coordinator._map_switch_inventory_pending_event = None
+
+        # A failed read keeps the previous garden's payload, still marked as such.
+        coordinator._async_get_current_mowing_preferences = AsyncMock(
+            return_value=(preferences(6.0), None, None)
+        )
+        await coordinator.async_refresh_mowing_preferences(source="test")
+        assert coordinator.preferences_await_map_switch is True
+
+        fresh = preferences(4.0)
+        coordinator._async_get_current_mowing_preferences.return_value = (
+            fresh, None, fresh
+        )
+        await coordinator.async_refresh_mowing_preferences(source="test")
+        assert coordinator.preferences_await_map_switch is False
+        assert coordinator.batch_device_data["batch_mowing_preferences"] == fresh
+
+    asyncio.run(scenario())

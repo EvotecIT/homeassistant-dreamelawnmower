@@ -59,6 +59,7 @@ def observe_map_switch(
     coordinator.vector_map_details_refreshed_at = None
     coordinator.schedules_refreshed_at = None
     coordinator.batch_device_data_refreshed_at = None
+    coordinator.preferences_await_map_switch = True
     coordinator._schedule_metadata_refresh(refresh_map_and_runtime=True)
 
 

@@ -385,7 +385,13 @@ def projection_payload(projection: MapProjection) -> dict[str, Any]:
 def _zone_settings_payload(
     coordinator: Any, scene: MowingMapScene
 ) -> dict[str, dict[str, Any]]:
-    """Share each zone's saved cutting height and the stripes it will leave."""
+    """Share each zone's saved cutting height and the stripes it will leave.
+
+    A replaced garden can reuse the map slot and zone IDs of the old one, so
+    nothing is shared until the settings were read again after a map switch.
+    """
+    if getattr(coordinator, "preferences_await_map_switch", False):
+        return {}
     settings = zone_mowing_settings(
         getattr(coordinator, "batch_device_data", None), scene.map_index
     )

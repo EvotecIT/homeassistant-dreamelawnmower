@@ -13,6 +13,7 @@ from PIL import Image
 
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
     client_mowing_map,
+    mowing_map_geometry,
 )
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.map_visuals import (
     map_render_style,
@@ -455,6 +456,33 @@ def test_geometry_lands_on_the_background_canvas(rotation):
     assert geometry["dock"] == pytest.approx(
         scene.projection.point_exact(600, 250), abs=0.06
     )
+
+
+def test_geometry_labels_reuse_zone_names_and_bound_other_searches(monkeypatch):
+    searched = []
+
+    def search(points):
+        searched.append(len(points))
+        return 5.0, 6.0
+
+    monkeypatch.setattr(mowing_map_geometry, "polygon_label_point", search)
+    detailed = tuple((x, (x % 2) * 500) for x in range(1000))
+    unnamed = DreameLawnMowerVectorZone(9, detailed, "")
+    vector = replace(
+        _named_garden(),
+        zones=(*_named_garden().zones, unnamed),
+        spot_areas=(replace(unnamed, zone_id=1),),
+    )
+    scene = build_mowing_map_scene(vector, style=map_render_style())
+    zones = {zone["id"]: zone for zone in json.loads(scene.geometry_json)["zones"]}
+
+    unnamed_count = sum(not zone.name for zone in vector.zones)
+    assert len(searched) == unnamed_count + 1
+    assert max(searched) <= mowing_map_geometry.MAX_LABEL_POINTS
+    for label in scene.zone_labels:
+        assert zones[label.zone_id]["label"] == pytest.approx(
+            scene.projection.point_exact(label.label_x, label.label_y), abs=1.5
+        )
 
 
 def test_an_edge_change_alone_publishes_a_new_revision():

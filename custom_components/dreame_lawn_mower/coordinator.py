@@ -522,6 +522,8 @@ class DreameLawnMowerCoordinator(
         self._preference_read_generation = 0
         self._published_preference_read_generation = 0
         self._published_preference_read_complete = False
+        # Cached preferences may describe the garden from before a map switch.
+        self.preferences_await_map_switch = False
         self._active_preference_read_generations: set[int] = set()
         self._device_settings_write_lock = asyncio.Lock()
         self._device_refresh_lock = asyncio.Lock()
@@ -2603,6 +2605,8 @@ class DreameLawnMowerCoordinator(
         if generation >= getattr(self, "_published_preference_read_generation", 0):
             self._published_preference_read_generation = generation
             self._published_preference_read_complete = complete
+            if complete:
+                self.preferences_await_map_switch = False
 
     def _finish_preference_read(self, generation: int) -> None:
         """Mark a preference read as unable to publish further state."""

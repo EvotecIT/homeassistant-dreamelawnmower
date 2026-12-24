@@ -134,15 +134,17 @@ def build_mowing_map_scene(
         boundary.x1, boundary.y1, boundary.x2, boundary.y2, rotation=style.rotation
     )
     zone_labels = []
+    label_pixels = {}
     for zone, pixel in zone_label_points(background, projection.point):
         # The renderer's own label point, mapped back to native units.
         native_x, native_y = projection.native_point(*pixel)
+        label_pixels[zone.zone_id] = pixel
         zone_labels.append(
             ZoneLabel(zone.zone_id, zone.name, round(native_x), round(native_y))
         )
     identity = f"{vector_map.map_index}:{vector_map.map_id}:{style.rotation}:".encode()
     # Edges and areas can change without changing a pixel of the background.
-    geometry_json = mowing_map_geometry_json(background, projection)
+    geometry_json = mowing_map_geometry_json(background, projection, label_pixels)
     revision = hashlib.sha256(identity + image_png + geometry_json).hexdigest()
     return MowingMapScene(
         revision,
