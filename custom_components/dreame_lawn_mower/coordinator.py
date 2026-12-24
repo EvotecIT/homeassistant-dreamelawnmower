@@ -2360,6 +2360,7 @@ class DreameLawnMowerCoordinator(
             getattr(getattr(self.client, "descriptor", None), "display_model", None),
         )
         async with self._preference_write_lock:
+            switch_event = getattr(self, "_last_map_switch_event_at", None)
             try:
                 result = await self.client.async_plan_app_mowing_preference_update(
                     map_index=map_index,
@@ -2398,6 +2399,8 @@ class DreameLawnMowerCoordinator(
             if execute:
                 await self._async_reconcile_mowing_preference_write(
                     confirmed_result=result,
+                    map_switched=switch_event
+                    != getattr(self, "_last_map_switch_event_at", None),
                 )
             else:
                 self.async_update_listeners()
@@ -2407,6 +2410,7 @@ class DreameLawnMowerCoordinator(
         self,
         *,
         confirmed_result: Mapping[str, Any] | None = None,
+        map_switched: bool = False,
         suppress_errors: bool = False,
     ) -> None:
         """Refresh coordinator state after a possibly applied preference write."""
@@ -2439,11 +2443,21 @@ class DreameLawnMowerCoordinator(
                 confirmed_result or {},
                 confirmed_at=confirmed_at,
             )
-            reconciled = merge_confirmed_preference_readback(
-                self.batch_device_data,
-                confirmed_result or {},
-                confirmed_at=confirmed_at,
-            )
+            reconciled = None
+            if map_switched:
+                # The slot may hold another garden now. The write still replaces
+                # older ones, but only a new read can tell the current values.
+                self._pending_preference_confirmations = [
+                    item
+                    for item in self._pending_preference_confirmations
+                    if item.confirmed_at != confirmed_at
+                ]
+            else:
+                reconciled = merge_confirmed_preference_readback(
+                    self.batch_device_data,
+                    confirmed_result or {},
+                    confirmed_at=confirmed_at,
+                )
             if reconciled is not None:
                 reconciled["captured_at"] = confirmed_at.isoformat()
                 reconciled["source"] = "mowing_preference_write_readback"

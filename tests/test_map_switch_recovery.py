@@ -513,3 +513,61 @@ def test_a_reused_map_slot_does_not_inherit_the_previous_gardens_write(
         assert coordinator._maps_with_current_preferences == {3}
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("switches", [False, True])
+def test_a_write_that_crosses_a_map_switch_is_not_kept_for_the_new_garden(switches):
+    async def scenario():
+        coordinator = _coordinator()
+        coordinator._preference_write_lock = asyncio.Lock()
+        coordinator.async_update_listeners = Mock()
+        coordinator.async_request_refresh = AsyncMock()
+        coordinator.async_refresh_batch_device_data = AsyncMock()
+        coordinator.batch_device_data = {
+            "batch_mowing_preferences": _preferences((3, 4.0))
+        }
+        # The mower accepted the new height, so this older one is obsolete too.
+        coordinator._pending_preference_confirmations = [
+            PendingPreferenceConfirmation(
+                confirmed_at=datetime.now(UTC) - timedelta(hours=1),
+                map_index=3, area_id=0, field="mowing_height_cm",
+                values={"mowing_height_cm": 5.0}, version_values={},
+            )
+        ]
+
+        async def write(**_kwargs):
+            if switches:
+                _switch(coordinator)
+            return {
+                "executed": True,
+                "request_verified": True,
+                "verification_source": "preference_readback",
+                "map_index": 3,
+                "area_id": 0,
+                "changed_fields": ["mowing_height_cm"],
+                "readback": {
+                    "map": {"idx": 3, "mode": 0, "mode_name": "global"},
+                    "preference": {
+                        "map_index": 3, "area_id": 0, "mowing_height_cm": 6.0,
+                    },
+                },
+            }
+
+        coordinator.client.async_plan_app_mowing_preference_update = write
+        await coordinator.async_plan_mowing_preference_update(
+            map_index=3, area_id=0, changes={"mowing_height_cm": 6.0},
+            execute=True, confirm_write=True,
+        )
+
+        kept = [
+            item.values["mowing_height_cm"]
+            for item in coordinator._pending_preference_confirmations
+        ]
+        shown = coordinator.batch_device_data["batch_mowing_preferences"]
+        height = shown["maps"][0]["preferences"][0]["mowing_height_cm"]
+        assert (kept, height) == (([], 4.0) if switches else ([6.0], 6.0))
+        # The current values can then only come from a new read.
+        refreshes = coordinator.async_refresh_batch_device_data.await_count
+        assert refreshes == int(switches)
+
+    asyncio.run(scenario())
