@@ -219,6 +219,10 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
         return [row for row in results if row not in empty]
 
     def _heartbeat_fault_since_read(self, device: "DreameMowerDevice") -> bool:
+        latest = device._heartbeat_codes
+        if latest is not None and latest[0] >= self.requested_monotonic and latest[1]:
+            # Another refresh can report a fault without any MQTT message.
+            return True
         entry = self._safety_update(device, MOWER_RAW_STATUS_PROPERTY_KEY)
         if entry is None:
             return False
@@ -631,7 +635,11 @@ def record_response_heartbeat(
     The request time is the earliest the mower can have sampled the frame, so a
     fault announced while the read was in flight stays newer.
     """
-    if not isinstance(results, list | tuple):
+    if not isinstance(results, list | tuple) or any(
+        _successful_row([row])
+        for row in _property_rows(results, 2, 2, did=DreameMowerProperty.ERROR.value)
+    ):
+        # An explicit 2.2 answer in the same reply takes precedence.
         return
     rows = _property_rows(results, 1, 1)
     codes = lidax_heartbeat_codes(rows[0]["value"]) if _successful_row(rows) else None

@@ -170,6 +170,7 @@ async def async_remote_control_step(
                 if baseline != _live_drive_state(live) or (
                     remote_read is not None
                     and (remote_read._newer_task_telemetry(live)
+                         or remote_read._heartbeat_fault_since_read(live)
                          or remote_read._conflicts(
                              live, refreshed_device.data.get(
                                  DreameMowerProperty.STATE.value, -1,

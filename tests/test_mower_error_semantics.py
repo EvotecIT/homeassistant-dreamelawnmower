@@ -266,10 +266,10 @@ def test_lidax_fault_follows_heartbeats_across_snapshots(monkeypatch) -> None:
     assert receive((2, 2), 73) == (True, True)
     assert receive((1, 1), clear) == (False, True)
 
-    def fault_row(observed: float) -> None:
+    def fault_row(observed: float, code: int = 73) -> None:
         run_device_plan(device, device._handle_properties_plan(
             [{"did": str(DreameMowerProperty.ERROR.value), "siid": 2, "piid": 2,
-              "code": 0, "value": 73}],
+              "code": 0, "value": code}],
             observed_monotonic=observed,
         ))
 
@@ -281,7 +281,9 @@ def test_lidax_fault_follows_heartbeats_across_snapshots(monkeypatch) -> None:
     # A read is ordered by its own times, not by when it is applied.
     pushed = device._heartbeat_codes[0]
     announced = device._error_observed_at
-    fault_row(announced - 1)
+    fault_row(announced - 1, 23)
+    fault_row(announced - 1, -1)
+    assert device.data[DreameMowerProperty.ERROR.value] == 73
     assert device._error_observed_at == announced
     between = (announced + pushed) / 2
     fault_row(between)
@@ -289,6 +291,12 @@ def test_lidax_fault_follows_heartbeats_across_snapshots(monkeypatch) -> None:
     heartbeat_row(cover_open, pushed - 1)
     assert device._cached_fault_cleared()
     heartbeat_row(cover_open, pushed + 1)
+    assert not device._cached_fault_cleared()
+    # A queued message can be applied after a newer read.
+    device._remember_realtime_property(
+        {"siid": 1, "piid": 1, "value": clear}, None,
+        mqtt_received_monotonic=pushed,
+    )
     assert not device._cached_fault_cleared()
     heartbeat_row(clear, pushed + 2)
     assert device._cached_fault_cleared()

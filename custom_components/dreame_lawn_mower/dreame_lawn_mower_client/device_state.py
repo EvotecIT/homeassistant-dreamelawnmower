@@ -370,18 +370,18 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                 self._remember_unknown_property(did, prop)
             if prop["code"] == 0 and "value" in prop:
                 value = prop["value"]
-                if (
-                    property_enum is DreameMowerProperty.ERROR
-                    and value is not None
-                    and not lidax_clear_error(value)
-                ):
-                    # A repeated code is new evidence even when it is unchanged.
-                    # An older reply must not replace a newer announcement.
-                    self._error_observed_at = max(
-                        getattr(self, "_error_observed_at", None) or 0.0,
+                if property_enum is DreameMowerProperty.ERROR and value is not None:
+                    observed_at = (
                         time.monotonic() if observed_monotonic is None
-                        else observed_monotonic,
+                        else observed_monotonic
                     )
+                    last_fault_at = getattr(self, "_error_observed_at", None)
+                    if last_fault_at is not None and observed_at < last_fault_at:
+                        # An older reply must not replace a newer announcement.
+                        continue
+                    if not lidax_clear_error(value):
+                        # A repeated code is new evidence even when it is unchanged.
+                        self._error_observed_at = observed_at
                 if data_id in self._dirty_data:
                     updated_at = self._dirty_data[data_id].update_time
                     if (
@@ -655,9 +655,11 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                 lidax_heartbeat_codes(value)
                 if payload.get("code") in (None, 0) else None
             )
-            self._heartbeat_codes = (
-                None if codes is None else (mqtt_received_monotonic, codes)
-            )
+            latest = getattr(self, "_heartbeat_codes", None)
+            if latest is None or latest[0] <= mqtt_received_monotonic:
+                self._heartbeat_codes = (
+                    None if codes is None else (mqtt_received_monotonic, codes)
+                )
         if meaningful_state_update(key, payload.get("code"), value):
             self._last_state_refresh = time.monotonic()
             if on_state is not None:

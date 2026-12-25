@@ -19,6 +19,9 @@ from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device import (
     DreameMowerDevice,
 )
+from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device_property_read import (  # noqa: E501
+    record_response_heartbeat,
+)
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device_types import (
     DreameMowerChargingStatus,
     DreameMowerProperty,
@@ -50,6 +53,7 @@ from .test_async_cloud_session import (
     "heartbeat_refused_drive", "heartbeat_reconnect",
     "heartbeat_repeated_fault_during_login",
     "task_flags_heartbeat_fault_during_login",
+    "heartbeat_polled_fault_during_login", "heartbeat_explicit_fault",
     "retry_clear", "retry_fault", "retry_newer_fault", "task_flags_missing_error",
     "duplicate_error", "failed_error", "retry_null",
     "retry_flags_low", "retry_flags_charging", "retry_flags_returning",
@@ -103,10 +107,11 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
         "queued_task_before_read", "task_flags_queued_task_before_read",
         "heartbeat_repeated_fault_during_login",
         "task_flags_heartbeat_fault_during_login",
+        "heartbeat_polled_fault_during_login",
     }
     stale_error = case in {
         "heartbeat_stale_error", "preflight_heartbeat", "heartbeat_refused_drive",
-        "heartbeat_reconnect",
+        "heartbeat_reconnect", "heartbeat_explicit_fault",
         "heartbeat_repeated_fault_during_login",
     }
     during_retry = {
@@ -155,6 +160,11 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                     ])
                 elif case == "heartbeat_repeated_fault_during_login":
                     await publish(2, 2, 73)
+                elif case == "heartbeat_polled_fault_during_login":
+                    record_response_heartbeat(device, [{
+                        "siid": 1, "piid": 1, "code": 0,
+                        "value": [*heartbeat[:3], 128, *heartbeat[4:]],
+                    }], time.monotonic())
                 elif case == "task_flags_heartbeat_fault_during_login":
                     await publish(1, 1, [*heartbeat[:3], 128, *heartbeat[4:]])
                 elif case == "task_change_during_login":
@@ -182,7 +192,9 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                     "returning": DreameMowerState.RETURNING,
                     "heartbeat_refused_drive": DreameMowerState.RETURNING,
                 }.get(case, DreameMowerState.PAUSED),
-                (2, 2): 55 if case == "fault" else -1,
+                (2, 2): {
+                    "fault": 55, "heartbeat_explicit_fault": 73,
+                }.get(case, -1),
             }
             if case == "preflight_navigation":
                 values[2, 1] = DreameMowerState.ERROR
@@ -206,7 +218,7 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
             if case.endswith("missing_error") or (
                 "heartbeat" in case and case not in {
                     "heartbeat_failed_error", "heartbeat_null_error",
-                    "heartbeat_fault_clear_error",
+                    "heartbeat_fault_clear_error", "heartbeat_explicit_fault",
                 }
             ) or (
                 reads == 1 and case.startswith("retry_") and case != "retry_null"
@@ -436,8 +448,8 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                         ))
                     with pytest.raises(error_type, match=error):
                         await move
-                    if case == "heartbeat_reconnect":
-                        # The reply belongs to the previous connection.
+                    if case in {"heartbeat_reconnect", "heartbeat_explicit_fault"}:
+                        # The frame is from an old connection, or 2.2 contradicts it.
                         assert not device._cached_fault_cleared()
                     # A refused drive still publishes that the old fault cleared.
                     assert verdicts[-1:] == [True] * (case == "heartbeat_refused_drive")
