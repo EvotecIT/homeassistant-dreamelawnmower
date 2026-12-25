@@ -150,6 +150,7 @@ def _snapshot(
     model: str = "dreame.mower.g2408",
     account_type: str = "dreame",
     previous_snapshot: DreameLawnMowerSnapshot | None = None,
+    heartbeat: tuple[list[int], float] | None = None,
 ) -> DreameLawnMowerSnapshot:
     descriptor = descriptor_from_cloud_record(
         {"did": "test", "model": model, "name": "Mower"},
@@ -168,11 +169,42 @@ def _snapshot(
             "value": state,
             "last_seen": realtime_state_last_seen,
         }
+    if heartbeat is not None:
+        device.realtime_properties["1.1"] = {
+            "value": heartbeat[0], "last_seen": heartbeat[1],
+        }
     return snapshot_from_device(
         descriptor,
         device,
         previous_snapshot=previous_snapshot,
     )
+
+
+@pytest.mark.parametrize(
+    ("model", "cover_bit", "seen_at", "tail", "active"),
+    [
+        ("mova.mower.g2529d", False, 200.0, 0, False),
+        ("mova.mower.g2529d", True, 200.0, 0, True),
+        ("mova.mower.g2529d", False, 50.0, 0, True),
+        ("mova.mower.g2529d", False, 200.0, 1, True),
+        ("mova.mower.g2529c", False, 200.0, 0, True),
+    ],
+)
+def test_lidax_heartbeat_clears_only_an_older_fault_it_no_longer_reports(
+    model: str, cover_bit: bool, seen_at: float, tail: int, active: bool,
+) -> None:
+    # Frame from #338: the cover was closed, but 2.2 still held yesterday's 73.
+    frame = [206, *[0] * 10, 97, 1, 255, 132, 0, 252, 197, 127, tail, 206]
+    frame[10] = 0b10 if cover_bit else 0
+    snapshot = _snapshot(
+        73, "top_cover_open", model=model, account_type="mova", state="IDLE",
+        realtime_error_code=73, realtime_error_last_seen=100.0,
+        heartbeat=(frame, seen_at),
+    )
+
+    assert (snapshot.activity == "error") is active
+    assert snapshot.error_code == (73 if active else None)
+    assert snapshot.realtime_error_code == 73
 
 
 @pytest.mark.parametrize(

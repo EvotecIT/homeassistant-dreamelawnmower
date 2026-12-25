@@ -218,7 +218,10 @@ async def async_remote_control_step(
     except RemoteControlStateEvidenceError as error:
         report.update(preflight="blocked", reason=str(error))
         if "fault status" in str(error):
-            report.update(blocking_property="2.2", fault_evidence="not_clear")
+            report.update(
+                blocking_property="1.1" if "(1.1," in str(error) else "2.2",
+                fault_evidence="not_clear",
+            )
         if not check_only:
             raise
         return report

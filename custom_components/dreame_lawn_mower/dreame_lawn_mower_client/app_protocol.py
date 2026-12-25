@@ -393,6 +393,32 @@ def _is_supported_heartbeat_frame(
     )
 
 
+def lidax_heartbeat_codes(value: object) -> frozenset[int] | None:
+    """Return the device codes set in a 21-byte LiDAX heartbeat, if readable.
+
+    Bytes 1 to 10 are a bit field: bit ``n`` of byte ``b`` is device code
+    ``(b - 1) * 8 + n``. The vendor app reads current faults from it, because
+    property 2.2 is pushed only when a code appears and never when it clears.
+    """
+    raw = _normalize_byte_array(value)
+    if (
+        raw is None
+        or len(raw) != _MOVA_HEARTBEAT_LENGTH
+        or raw[0] != 0xCE
+        or raw[-1] != 0xCE
+        # The purpose of this byte is unknown. Every capture has it at zero.
+        or raw[19] != 0
+    ):
+        return None
+    return frozenset(
+        code
+        for index, flags in enumerate(raw[1:11])
+        for bit in range(8)
+        if flags >> bit & 1
+        and (code := index * 8 + bit) != _HEARTBEAT_UNASSIGNED_CODE
+    )
+
+
 def decode_mower_status_blob(
     value: object,
     *,
@@ -498,6 +524,8 @@ def decode_mower_status_blob(
     )
 
 
+# Set during normal operation and absent from every vendor fault table.
+_HEARTBEAT_UNASSIGNED_CODE = 79
 _HEARTBEAT_MOWING_MAIN_STATE = 4
 _HEARTBEAT_DOCKING_STATES = {
     0: "in_station",

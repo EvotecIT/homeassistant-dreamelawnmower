@@ -259,6 +259,7 @@ async def async_update_device(
                             remote_read is not None
                             and isinstance(results, list | tuple)
                             and remote_read.needs_fault_read(results)
+                            and remote_read.heartbeat_codes(device, results) is None
                         ):
                             # Keep the original telemetry window and deadline. Only
                             # the missing read can be repeated, never the drive command.
@@ -276,7 +277,9 @@ async def async_update_device(
                                     [query],
                                     deadline=rpc_deadline,
                                 )
-                            results = remote_read.with_fault_reply(results, reply)
+                            results = remote_read.with_fault_reply(
+                                device, results, reply,
+                            )
 
                 if drive_preview:
                     # Do not enter the normal update plan. State transitions
