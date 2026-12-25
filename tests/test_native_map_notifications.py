@@ -117,7 +117,7 @@ def test_task_completion_restores_mode_before_refreshing_properties(
             )
             fake._handle_properties = Mock(return_value=False)
 
-            def apply(rows):
+            def apply(rows, *, observed_monotonic=None):
                 assert client._device._state_lock._is_owned()
                 yield from ()
                 return fake._handle_properties(rows)

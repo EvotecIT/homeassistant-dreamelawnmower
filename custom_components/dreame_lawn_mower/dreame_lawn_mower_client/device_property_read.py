@@ -218,14 +218,6 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
         empty = self.fault_rows(results)
         return [row for row in results if row not in empty]
 
-    def carry_heartbeat(self, device: "DreameMowerDevice") -> None:
-        """Let the snapshot use a clear heartbeat returned by this read."""
-        latest = device._heartbeat_codes
-        if self.fault_from_heartbeat and (
-            latest is None or latest[0] < self.requested_monotonic
-        ):
-            device._heartbeat_codes = (self.requested_monotonic, frozenset())
-
     def _heartbeat_fault_since_read(self, device: "DreameMowerDevice") -> bool:
         entry = self._safety_update(device, MOWER_RAW_STATUS_PROPERTY_KEY)
         if entry is None:
@@ -519,7 +511,7 @@ def project_drive_state(
     projected.realtime_properties = device.realtime_properties.copy()
     if read is not None:
         read.validate_response(device, results)
-        read.carry_heartbeat(projected)
+        record_response_heartbeat(projected, results, read.requested_monotonic)
         if read.fault_from_heartbeat:
             results = read.without_empty_fault(results)
     try:
@@ -571,6 +563,7 @@ def apply_device_property_response_plan(
     require_fresh_state: bool,
     video_read: LidaxVideoStateRead | None = None,
     remote_read: LidaxRemoteControlRead | None = None,
+    received_monotonic: float | None = None,
 ) -> Generator["DevicePlanEffect", Any, bool]:
     """Apply the same validated response through the caller's transport driver.
 
@@ -580,7 +573,6 @@ def apply_device_property_response_plan(
         if remote_read is not None:
             # Complete task flags do not establish that the mower is fault-free.
             remote_read.validate_response(device, results)
-            remote_read.carry_heartbeat(device)
             if remote_read.fault_from_heartbeat and isinstance(results, list | tuple):
                 results = remote_read.without_empty_fault(results)
         try:
@@ -596,19 +588,24 @@ def apply_device_property_response_plan(
                 remote_read.task_state_changed_at = received_at
                 return (yield from device._handle_properties_plan(
                     results, received_at=received_at,
+                    observed_monotonic=received_monotonic,
                 ))
             if video_read is None:
                 raise
             _record_lidax_video_state(device, results, video_read)
-            return (yield from device._handle_properties_plan(results))
+            return (yield from device._handle_properties_plan(
+                results, observed_monotonic=received_monotonic,
+            ))
         if video_read is not None:
             video_read.task_evidence = device._fresh_task_state
         if remote_read is not None:
             remote_read.has_task_evidence = True
         return (yield from device._handle_properties_plan(
-            results, received_at=received_at,
+            results, received_at=received_at, observed_monotonic=received_monotonic,
         ))
-    return (yield from device._handle_properties_plan(results))
+    return (yield from device._handle_properties_plan(
+        results, observed_monotonic=received_monotonic,
+    ))
 
 
 def _record_fresh_property_evidence(
@@ -624,6 +621,25 @@ def _record_fresh_property_evidence(
     }
     _cache_property_heartbeat(device, evidence, observed_at)
     return observed_at
+
+
+def record_response_heartbeat(
+    device: "DreameMowerDevice", results: object, requested_monotonic: float,
+) -> None:
+    """Keep fault codes from a read unless a newer heartbeat was pushed.
+
+    The request time is the earliest the mower can have sampled the frame, so a
+    fault announced while the read was in flight stays newer.
+    """
+    if not isinstance(results, list | tuple):
+        return
+    rows = _property_rows(results, 1, 1)
+    codes = lidax_heartbeat_codes(rows[0]["value"]) if _successful_row(rows) else None
+    if codes is None:
+        return
+    latest = device._heartbeat_codes
+    if latest is None or latest[0] < requested_monotonic:
+        device._heartbeat_codes = (requested_monotonic, codes)
 
 
 def cache_polled_heartbeat(device: "DreameMowerDevice", results: object) -> None:

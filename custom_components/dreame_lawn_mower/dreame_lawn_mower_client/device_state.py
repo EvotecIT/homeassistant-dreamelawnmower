@@ -210,6 +210,9 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
             )
             self._pending_property_callbacks = []
             self.realtime_properties.clear()
+            # A fault can recur while disconnected. The refresh after connecting
+            # reads the heartbeat again.
+            self._heartbeat_codes = None
             self.last_realtime_message = None
             if getattr(self, "_notice_events", None) is not None:
                 self._notice_events.reset_connection()

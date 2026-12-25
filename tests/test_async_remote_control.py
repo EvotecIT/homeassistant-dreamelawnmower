@@ -47,7 +47,7 @@ from .test_async_cloud_session import (
     "heartbeat_stale_error", "heartbeat_fault", "heartbeat_unknown_byte",
     "heartbeat_failed_error", "heartbeat_newer_fault", "preflight_heartbeat",
     "heartbeat_null_error", "heartbeat_fault_clear_error",
-    "heartbeat_repeated_fault_during_login",
+    "heartbeat_refused_drive", "heartbeat_repeated_fault_during_login",
     "task_flags_heartbeat_fault_during_login",
     "retry_clear", "retry_fault", "retry_newer_fault", "task_flags_missing_error",
     "duplicate_error", "failed_error", "retry_null",
@@ -104,7 +104,7 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
         "task_flags_heartbeat_fault_during_login",
     }
     stale_error = case in {
-        "heartbeat_stale_error", "preflight_heartbeat",
+        "heartbeat_stale_error", "preflight_heartbeat", "heartbeat_refused_drive",
         "heartbeat_repeated_fault_during_login",
     }
     during_retry = {
@@ -178,6 +178,7 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                     "repeat": DreameMowerState.REMOTE_CONTROL,
                     "legacy_repeat": DreameMowerStateOld.REMOTE_CONTROL,
                     "returning": DreameMowerState.RETURNING,
+                    "heartbeat_refused_drive": DreameMowerState.RETURNING,
                 }.get(case, DreameMowerState.PAUSED),
                 (2, 2): 55 if case == "fault" else -1,
             }
@@ -331,12 +332,12 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                     await publish(1, 1, heartbeat)
                 elif stale_error:
                     # Announced a day earlier and never followed by a clear 2.2.
+                    device.info = SimpleNamespace(model="mova.mower.g2529d", raw={})
                     await publish(2, 2, 73)
                 elif task_queued_before_read:
                     await publish(4, 7, 5)
                 if case.startswith("preflight"):
                     if case == "preflight_navigation":
-                        from types import SimpleNamespace
                         device.data[DreameMowerProperty.ERROR.value] = -1
                         device.status.go_to_zone = SimpleNamespace(
                             stop=True, cleaning_mode=None,
@@ -424,8 +425,15 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                         error = "Fresh"
                         if case == "other_model":
                             error_type = DreameLawnMowerConnectionError
+                    verdicts = []
+                    if case == "heartbeat_refused_drive":
+                        monkeypatch.setattr(device, "_property_changed", lambda: (
+                            verdicts.append(device._cached_fault_cleared())
+                        ))
                     with pytest.raises(error_type, match=error):
                         await move
+                    # A refused drive still publishes that the old fault cleared.
+                    assert verdicts[-1:] == [True] * (case == "heartbeat_refused_drive")
                     assert not writes
                     assert not device._remote_control
                 assert reads == (0 if case == "stop" else 1 + int(retry))

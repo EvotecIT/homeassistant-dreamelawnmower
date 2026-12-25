@@ -23,6 +23,12 @@ from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device import 
     DreameMowerDevice,
     DreameMowerDeviceStatus,
 )
+from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device_action_plan import (  # noqa: E501
+    run_device_plan,
+)
+from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device_property_read import (  # noqa: E501
+    record_response_heartbeat,
+)
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.models import (
     DreameLawnMowerSnapshot,
     descriptor_from_cloud_record,
@@ -225,6 +231,7 @@ def test_lidax_fault_follows_heartbeats_across_snapshots(monkeypatch) -> None:
     )
     assert descriptor is not None
     updates: list[None] = []
+    monkeypatch.setattr(device, "schedule_update", lambda *_: None)
     monkeypatch.setattr(device, "_property_changed", lambda: updates.append(None))
     # Wall time runs backwards; only the order of receipt may count.
     wall = iter(range(1000, 0, -1))
@@ -257,6 +264,31 @@ def test_lidax_fault_follows_heartbeats_across_snapshots(monkeypatch) -> None:
     assert receive((1, 1), clear) == (False, True)
     # The same code announced again is new, although its value is unchanged.
     assert receive((2, 2), 73) == (True, True)
+    assert receive((1, 1), clear) == (False, True)
+
+    def fault_row(observed: float) -> None:
+        run_device_plan(device, device._handle_properties_plan(
+            [{"did": "2", "siid": 2, "piid": 2, "code": 0, "value": 73}],
+            observed_monotonic=observed,
+        ))
+
+    def heartbeat_row(frame: list[int], requested: float) -> None:
+        record_response_heartbeat(
+            device, [{"siid": 1, "piid": 1, "code": 0, "value": frame}], requested,
+        )
+
+    # A read is ordered by its own times, not by when it is applied.
+    pushed = device._heartbeat_codes[0]
+    fault_row(pushed - 1)
+    heartbeat_row(cover_open, pushed - 1)
+    assert device._cached_fault_cleared()
+    heartbeat_row(cover_open, pushed + 1)
+    assert not device._cached_fault_cleared()
+    heartbeat_row(clear, pushed + 2)
+    assert device._cached_fault_cleared()
+    # A clear frame from the previous connection is no longer evidence.
+    device._apply_connected_callback()
+    assert not device._cached_fault_cleared()
 
 
 @pytest.mark.parametrize(

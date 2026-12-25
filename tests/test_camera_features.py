@@ -109,7 +109,10 @@ class _FakeCameraDevice:
         self.status.stream_status = DreameMowerStreamStatus.VIDEO
         return {"code": 0, "result": "started"}
 
-    def _handle_properties_plan(self, properties):
+    def _cached_fault_cleared(self):
+        return False
+
+    def _handle_properties_plan(self, properties, *, observed_monotonic=None):
         """Expose the native response boundary for this camera protocol fake."""
         yield from ()
         return self._handle_properties(properties)

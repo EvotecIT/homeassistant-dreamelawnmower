@@ -115,8 +115,10 @@ def test_map_completion_plan_uses_native_read_after_map_flags(monkeypatch, opera
             )
             original_apply = device._handle_properties_plan
 
-            def apply(rows):
-                result = yield from original_apply(rows)
+            def apply(rows, *, observed_monotonic=None):
+                result = yield from original_apply(
+                    rows, observed_monotonic=observed_monotonic,
+                )
                 events.append("apply")
                 return result
 
