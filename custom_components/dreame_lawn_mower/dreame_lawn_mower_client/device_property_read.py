@@ -156,7 +156,7 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
     has_task_evidence: bool = False
     prepared_task_state: tuple[object, ...] | None = None
     fault_from_heartbeat: bool = False
-    cached_error: object = None
+    error_observed_at: float | None = None
     realtime_at_start: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def begin(self, device: "DreameMowerDevice") -> None:
@@ -213,6 +213,26 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
             return None
         return lidax_heartbeat_codes(self._fresh_heartbeat(device, results))
 
+    def without_empty_fault(self, results: Sequence[Any]) -> list[Any]:
+        """Drop an empty 2.2 row so that it can't replace the cached value."""
+        empty = self.fault_rows(results)
+        return [row for row in results if row not in empty]
+
+    def carry_heartbeat(self, device: "DreameMowerDevice") -> None:
+        """Let the snapshot use a clear heartbeat returned by this read."""
+        latest = device._heartbeat_codes
+        if self.fault_from_heartbeat and (
+            latest is None or latest[0] < self.requested_monotonic
+        ):
+            device._heartbeat_codes = (self.requested_monotonic, frozenset())
+
+    def _heartbeat_fault_since_read(self, device: "DreameMowerDevice") -> bool:
+        entry = self._safety_update(device, MOWER_RAW_STATUS_PROPERTY_KEY)
+        if entry is None:
+            return False
+        codes = lidax_heartbeat_codes(entry.get("value"))
+        return bool(codes) or (codes is None and self.fault_from_heartbeat)
+
     def with_fault_reply(
         self, device: "DreameMowerDevice", results: Sequence[Any], reply: object,
     ) -> list[Any]:
@@ -228,8 +248,7 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
             raise RemoteControlStateEvidenceError(
                 "Unexpected mower fault response (property 2.2)."
             )
-        empty = self.fault_rows(results)
-        return [row for row in results if row not in empty] + [reply[0]]
+        return [*self.without_empty_fault(results), reply[0]]
 
     def require_clear_fault(self, results: object) -> None:
         errors = self.fault_rows(results)
@@ -247,20 +266,19 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
             raise RemoteControlStateEvidenceError(
                 f"Fresh mower fault status was missing or ambiguous (2.2, {detail})."
             )
-        if not _lidax_clear_error(errors[0]["value"]):
+        if not lidax_clear_error(errors[0]["value"]):
             raise RemoteControlStateEvidenceError(
                 "Fresh mower fault status did not permit manual drive."
             )
 
     def validate_response(self, device: "DreameMowerDevice", results: object) -> None:
         """Check newer pushes before the batch can overwrite them in either cache."""
-        codes = (
-            self.heartbeat_codes(device, results)
-            if isinstance(results, list | tuple) else None
-        )
-        if codes is None:
+        rows = results if isinstance(results, list | tuple) else []
+        codes = lidax_heartbeat_codes(self._fresh_heartbeat(device, rows))
+        omitted = self.needs_fault_read(rows)
+        if codes is None or not omitted:
             self.require_clear_fault(results)
-        elif codes:
+        if codes:
             names = ", ".join(
                 f"{code} {mower_device_code_name(code, model=LIDAX_ULTRA_1200_MODEL)}"
                 for code in sorted(codes)
@@ -268,9 +286,9 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
             raise RemoteControlStateEvidenceError(
                 f"Fresh mower fault status did not permit manual drive (1.1, {names})."
             )
-        else:
+        if omitted:
             self.fault_from_heartbeat = True
-            self.cached_error = device.data.get(DreameMowerProperty.ERROR.value)
+            self.error_observed_at = device._error_observed_at
         states = _property_rows(
             results, 2, 1, did=DreameMowerProperty.STATE.value,
         ) if isinstance(results, list | tuple) else []
@@ -366,7 +384,7 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
                 case "1.1":
                     safe = _safe_drive_heartbeat(value)
                 case "2.2":
-                    safe = _lidax_clear_error(value)
+                    safe = lidax_clear_error(value)
                 case "3.1":
                     safe = _safe_drive_battery(value)
                 case _:
@@ -398,7 +416,10 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
 
     def still_safe(self, device: "DreameMowerDevice") -> bool:
         if (self.generation != device._mqtt_generation
-                or self._newer_task_telemetry(device)):
+                or self._newer_task_telemetry(device)
+                or self._heartbeat_fault_since_read(device)
+                or (self.fault_from_heartbeat
+                    and self.error_observed_at != device._error_observed_at)):
             return False
         if self.state is None:
             latest_error = self._safety_update(device, MOWER_ERROR_PROPERTY_KEY)
@@ -406,7 +427,7 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
                 self.has_task_evidence
                 and (
                     latest_error is None
-                    or _lidax_clear_error(latest_error.get("value"))
+                    or lidax_clear_error(latest_error.get("value"))
                 )
                 and not any(
                     (entry := self._safety_update(device, key)) is not None
@@ -420,14 +441,13 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
             )
         battery = device.data.get(DreameMowerProperty.BATTERY_LEVEL.value)
         charging = device.data.get(DreameMowerProperty.CHARGING_STATUS.value)
-        error = device.data.get(DreameMowerProperty.ERROR.value)
         return (
             (device._task_state_changed_at or 0) <= (self.task_state_changed_at or 0)
             and device.data.get(DreameMowerProperty.STATE.value) == self.state
             and (
-                _lidax_clear_error(error)
-                # A cached code can outlive its fault. Only a change matters here.
-                or (self.fault_from_heartbeat and error == self.cached_error)
+                # A cached code can outlive its fault.
+                self.fault_from_heartbeat
+                or lidax_clear_error(device.data.get(DreameMowerProperty.ERROR.value))
             )
             and (battery is None or _safe_drive_battery(battery))
             and charging in (
@@ -439,7 +459,7 @@ class LidaxRemoteControlRead(_LidaxPropertyRead):
         )
 
 
-def _lidax_clear_error(value: object) -> bool:
+def lidax_clear_error(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and (
         value == -1 or mower_device_code_name(value, model=LIDAX_ULTRA_1200_MODEL)
         == "no_device_code"
@@ -499,6 +519,9 @@ def project_drive_state(
     projected.realtime_properties = device.realtime_properties.copy()
     if read is not None:
         read.validate_response(device, results)
+        read.carry_heartbeat(projected)
+        if read.fault_from_heartbeat:
+            results = read.without_empty_fault(results)
     try:
         _record_fresh_property_evidence(projected, results)
     except DeviceUpdateFailedException:
@@ -557,6 +580,9 @@ def apply_device_property_response_plan(
         if remote_read is not None:
             # Complete task flags do not establish that the mower is fault-free.
             remote_read.validate_response(device, results)
+            remote_read.carry_heartbeat(device)
+            if remote_read.fault_from_heartbeat and isinstance(results, list | tuple):
+                results = remote_read.without_empty_fault(results)
         try:
             received_at = _record_fresh_property_evidence(device, results)
         except DeviceUpdateFailedException:

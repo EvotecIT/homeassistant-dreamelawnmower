@@ -31,6 +31,7 @@ def _live_drive_state(device: DreameMowerDevice) -> tuple[object, ...]:
     return (
         device._mqtt_generation,
         device._task_state_changed_at,
+        device._error_observed_at,
         *(
             copy.deepcopy(device.data.get(prop.value))
             for prop in DRIVE_SAFETY_PROPERTIES

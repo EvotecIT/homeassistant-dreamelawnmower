@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from threading import RLock
 from types import SimpleNamespace
 
@@ -12,10 +13,14 @@ from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
     device_code_semantics,
     device_plan_cleanup,
 )
+from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.app_protocol import (
+    lidax_heartbeat_codes,
+)
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.client import (
     DreameLawnMowerClient,
 )
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device import (
+    DreameMowerDevice,
     DreameMowerDeviceStatus,
 )
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.models import (
@@ -170,9 +175,9 @@ def _snapshot(
             "last_seen": realtime_state_last_seen,
         }
     if heartbeat is not None:
-        device.realtime_properties["1.1"] = {
-            "value": heartbeat[0], "last_seen": heartbeat[1],
-        }
+        codes = lidax_heartbeat_codes(heartbeat[0])
+        device._heartbeat_codes = None if codes is None else (heartbeat[1], codes)
+        device._error_observed_at = 100.0
     return snapshot_from_device(
         descriptor,
         device,
@@ -205,6 +210,53 @@ def test_lidax_heartbeat_clears_only_an_older_fault_it_no_longer_reports(
     assert (snapshot.activity == "error") is active
     assert snapshot.error_code == (73 if active else None)
     assert snapshot.realtime_error_code == 73
+
+
+def test_lidax_fault_follows_heartbeats_across_snapshots(monkeypatch) -> None:
+    device = DreameMowerDevice("Garden", "host", "token")
+    device._ready = True
+    device.info = SimpleNamespace(
+        model="mova.mower.g2529d", firmware_version="test",
+        hardware_version="test", raw={},
+    )
+    descriptor = descriptor_from_cloud_record(
+        {"did": "test", "model": "mova.mower.g2529d", "name": "Mower"},
+        account_type="mova", country="eu",
+    )
+    assert descriptor is not None
+    updates: list[None] = []
+    monkeypatch.setattr(device, "_property_changed", lambda: updates.append(None))
+    # Wall time runs backwards; only the order of receipt may count.
+    wall = iter(range(1000, 0, -1))
+    monkeypatch.setattr(time, "time", lambda: float(next(wall)))
+    clear = [206, *[0] * 10, 97, 1, 255, 132, 0, 252, 197, 127, 0, 206]
+    cover_open = [*clear[:10], 0b10, *clear[11:]]
+    snapshot = None
+
+    def receive(piid: tuple[int, int], value: object) -> tuple[bool, bool]:
+        nonlocal snapshot
+        updates.clear()
+        device._message_callback({
+            "method": "properties_changed",
+            "params": [{"siid": piid[0], "piid": piid[1], "value": value}],
+        })
+        snapshot = snapshot_from_device(
+            descriptor, device, previous_snapshot=snapshot,
+        )
+        return snapshot.error_code == 73, bool(updates)
+
+    receive((2, 1), 2)
+    assert receive((2, 2), 73) == (True, True)
+    receive((2, 1), 2)
+    # Each change of verdict must reach Home Assistant; repeats must not.
+    assert receive((1, 1), clear) == (False, True)
+    assert receive((1, 1), clear) == (False, False)
+    assert receive((1, 1), cover_open) == (True, True)
+    assert receive((1, 1), cover_open) == (True, False)
+    assert receive((1, 1), cover_open) == (True, False)
+    assert receive((1, 1), clear) == (False, True)
+    # The same code announced again is new, although its value is unchanged.
+    assert receive((2, 2), 73) == (True, True)
 
 
 @pytest.mark.parametrize(

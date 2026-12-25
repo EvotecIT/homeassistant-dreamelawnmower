@@ -46,6 +46,9 @@ from .test_async_cloud_session import (
     "heartbeat_clear", "heartbeat_clear_mqtt", "heartbeat_after_retry",
     "heartbeat_stale_error", "heartbeat_fault", "heartbeat_unknown_byte",
     "heartbeat_failed_error", "heartbeat_newer_fault", "preflight_heartbeat",
+    "heartbeat_null_error", "heartbeat_fault_clear_error",
+    "heartbeat_repeated_fault_during_login",
+    "task_flags_heartbeat_fault_during_login",
     "retry_clear", "retry_fault", "retry_newer_fault", "task_flags_missing_error",
     "duplicate_error", "failed_error", "retry_null",
     "retry_flags_low", "retry_flags_charging", "retry_flags_returning",
@@ -72,7 +75,7 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
     if "heartbeat" in case:
         # LiDAX Ultra 1200 on 4.3.6_0567, which never answers a 2.2 read (#338).
         heartbeat = [206, *[0] * 9, 128, 95, 1, 255, 132, 0, 252, 211, 127, 0, 206]
-    if case == "heartbeat_fault":
+    if case in {"heartbeat_fault", "heartbeat_fault_clear_error"}:
         # The same mower while its emergency stop was pressed.
         heartbeat = [
             206, 0, 0, 128, *[0] * 6, 128, 94, 1, 255, 164, 0, 252, 201, 127, 0, 206,
@@ -97,6 +100,12 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
         "task_flags_failed_charging_during_login",
         "task_flags_failed_charging_after_clock_shift",
         "queued_task_before_read", "task_flags_queued_task_before_read",
+        "heartbeat_repeated_fault_during_login",
+        "task_flags_heartbeat_fault_during_login",
+    }
+    stale_error = case in {
+        "heartbeat_stale_error", "preflight_heartbeat",
+        "heartbeat_repeated_fault_during_login",
     }
     during_retry = {
         "retry_flags_low": (3, 1, 10),
@@ -142,6 +151,10 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                          "siid": 3, "piid": 2, "code": 0,
                          "value": DreameMowerChargingStatus.CHARGING},
                     ])
+                elif case == "heartbeat_repeated_fault_during_login":
+                    await publish(2, 2, 73)
+                elif case == "task_flags_heartbeat_fault_during_login":
+                    await publish(1, 1, [*heartbeat[:3], 128, *heartbeat[4:]])
                 elif case == "task_change_during_login":
                     await publish(4, 7, 5)
                 elif case.startswith("task_flags_failed_charging"):
@@ -181,12 +194,15 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                     values[2, 2] = 55
                 if case == "retry_newer_fault":
                     await publish(2, 2, 55)
-            elif case == "retry_null":
+            elif case in {"retry_null", "heartbeat_null_error"}:
                 values[2, 2] = None
             if case == "heartbeat_newer_fault":
                 await publish(2, 2, 55)
             if case.endswith("missing_error") or (
-                "heartbeat" in case and case != "heartbeat_failed_error"
+                "heartbeat" in case and case not in {
+                    "heartbeat_failed_error", "heartbeat_null_error",
+                    "heartbeat_fault_clear_error",
+                }
             ) or (
                 reads == 1 and case.startswith("retry_") and case != "retry_null"
             ):
@@ -264,6 +280,8 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
             device.available = True
             device._last_settings_request = time.time()
             device.data[DreameMowerProperty.STATE.value] = DreameMowerState.PAUSED
+            if case == "heartbeat_null_error":
+                device.data[DreameMowerProperty.ERROR.value] = -1
             if case in {"cached_charging", "fresh_not_charging"}:
                 device.data[DreameMowerProperty.CHARGING_STATUS.value] = (
                     DreameMowerChargingStatus.CHARGING
@@ -311,10 +329,9 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
             try:
                 if case == "stale_mqtt":
                     await publish(1, 1, heartbeat)
-                elif case == "heartbeat_stale_error":
-                    # Announced a day earlier; only heartbeats followed it.
+                elif stale_error:
+                    # Announced a day earlier and never followed by a clear 2.2.
                     await publish(2, 2, 73)
-                    await publish(1, 1, heartbeat)
                 elif task_queued_before_read:
                     await publish(4, 7, 5)
                 if case.startswith("preflight"):
@@ -375,6 +392,7 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                     "task_flags", "retry_clear", "retry_null",
                     "heartbeat_clear", "heartbeat_clear_mqtt",
                     "heartbeat_after_retry", "heartbeat_stale_error",
+                    "heartbeat_null_error",
                 }:
                     assert await move == [{"code": 0}]
                     command, = writes
@@ -392,7 +410,7 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                         error = "Fresh mower fault status.*no reply"
                     elif case == "duplicate_error":
                         error = "Fresh mower fault status.*duplicate replies"
-                    elif case == "heartbeat_fault":
+                    elif case in {"heartbeat_fault", "heartbeat_fault_clear_error"}:
                         error = r"did not permit.*1\.1, 23 emergency_stop_pressed"
                     elif case == "heartbeat_unknown_byte":
                         error = "Fresh mower fault status.*no reply"

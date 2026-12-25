@@ -320,34 +320,25 @@ def _active_task_metadata(
     )
 
 
-def _heartbeat_cleared_fault(
+def heartbeat_reports_fault(
     device: Any, *, model: str | None, error_code: int | None,
-) -> bool:
-    """Return whether a newer heartbeat no longer reports the cached fault.
+) -> bool | None:
+    """Return whether a newer heartbeat still reports the cached fault.
 
     The LiDAX Ultra 1200 announces a fault once on 2.2 and does not announce
-    that it cleared. The cached code is kept, so the fault returns if a later
-    heartbeat reports it again.
+    that it cleared. The result is None when no newer heartbeat can tell.
     """
-    if model != LIDAX_ULTRA_1200_MODEL or error_code is None:
-        return False
-    # Local import avoids a module cycle, as for the task status decoder.
-    from .app_protocol import MOWER_RAW_STATUS_PROPERTY_KEY, lidax_heartbeat_codes
-
-    realtime_properties = getattr(device, "realtime_properties", {}) or {}
-    entry = realtime_properties.get(MOWER_RAW_STATUS_PROPERTY_KEY)
-    if not isinstance(entry, Mapping) or entry.get("code") not in (None, 0):
-        return False
-    heartbeat_seen = _realtime_property_last_seen(device, MOWER_RAW_STATUS_PROPERTY_KEY)
-    error_seen = _realtime_property_last_seen(device, REALTIME_ERROR_PROPERTY_KEY)
+    heartbeat = getattr(device, "_heartbeat_codes", None)
+    error_observed_at = getattr(device, "_error_observed_at", None)
     if (
-        heartbeat_seen is None or error_seen is None
-        or heartbeat_seen <= error_seen
-        or _realtime_error_code_from_device(device) != error_code
+        model != LIDAX_ULTRA_1200_MODEL
+        or error_code is None
+        or heartbeat is None
+        or error_observed_at is None
+        or heartbeat[0] <= error_observed_at
     ):
-        return False
-    codes = lidax_heartbeat_codes(entry.get("value"))
-    return codes is not None and error_code not in codes
+        return None
+    return error_code in heartbeat[1]
 
 
 def _fault_recovery_confirmed(
@@ -1374,9 +1365,10 @@ def snapshot_from_device(
     raw_charging = None if raw_charging_source is None else bool(raw_charging_source)
     confirmed_at_station = bool(raw_docked or raw_charging)
 
-    if has_error and state != "error" and _heartbeat_cleared_fault(
+    heartbeat_fault = heartbeat_reports_fault(
         device, model=descriptor.model, error_code=error_code,
-    ):
+    )
+    if has_error and state != "error" and heartbeat_fault is False:
         error_code = None
         error_name = None
         error_text = None
@@ -1386,7 +1378,7 @@ def snapshot_from_device(
     suppressed_error_code: int | None = None
     suppressed_realtime_error_last_seen: float | None = None
     error_suppression_active = False
-    if has_error and _fault_recovery_confirmed(
+    if has_error and not heartbeat_fault and _fault_recovery_confirmed(
         previous_snapshot,
         current_state=state,
         current_state_is_operational=(
