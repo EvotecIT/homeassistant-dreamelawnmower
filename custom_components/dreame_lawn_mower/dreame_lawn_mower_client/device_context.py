@@ -75,7 +75,7 @@ class _DreameMowerDeviceContext:
     _native_connected_receiver: Callable[[], None] | None
     _mqtt_generation: int
     _error_observed_at: float | None
-    _heartbeat_codes: tuple[float, frozenset[int]] | None
+    _heartbeat_codes: tuple[float, frozenset[int] | None] | None
     _last_state_refresh: float
     _notice_events: MowerNoticeEventBuffer
     _fresh_task_state: dict[str, Any]

@@ -222,7 +222,7 @@ class DreameMowerDevice(
         self._mqtt_generation = 0
         # Monotonic receipt times order a cached fault against later heartbeats.
         self._error_observed_at: float | None = None
-        self._heartbeat_codes: tuple[float, frozenset[int]] | None = None
+        self._heartbeat_codes: tuple[float, frozenset[int] | None] | None = None
         self._last_state_refresh = time.monotonic()
         self._native_message_receiver: Callable[[dict[str, Any]], None] | None = None
         self._native_connected_receiver: Callable[[], None] | None = None

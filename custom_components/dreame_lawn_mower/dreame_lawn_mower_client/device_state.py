@@ -657,9 +657,8 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
             )
             latest = getattr(self, "_heartbeat_codes", None)
             if latest is None or latest[0] <= mqtt_received_monotonic:
-                self._heartbeat_codes = (
-                    None if codes is None else (mqtt_received_monotonic, codes)
-                )
+                # An unreadable frame still supersedes older reads.
+                self._heartbeat_codes = (mqtt_received_monotonic, codes)
         if meaningful_state_update(key, payload.get("code"), value):
             self._last_state_refresh = time.monotonic()
             if on_state is not None:

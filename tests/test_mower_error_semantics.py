@@ -262,6 +262,13 @@ def test_lidax_fault_follows_heartbeats_across_snapshots(monkeypatch) -> None:
     assert receive((1, 1), cover_open) == (True, False)
     assert receive((1, 1), cover_open) == (True, False)
     assert receive((1, 1), clear) == (False, True)
+    # Another fault keeps the error; an informational code doesn't.
+    emergency_stop = [*clear[:3], 128, *clear[4:]]
+    idle_timeout = [*clear[:9], 128, *clear[10:]]
+    assert lidax_heartbeat_codes(emergency_stop) == {23}
+    assert lidax_heartbeat_codes(idle_timeout) == {71}
+    assert receive((1, 1), emergency_stop)[0]
+    assert receive((1, 1), idle_timeout) == (False, True)
     # The same code announced again is new, although its value is unchanged.
     assert receive((2, 2), 73) == (True, True)
     assert receive((1, 1), clear) == (False, True)
@@ -290,6 +297,12 @@ def test_lidax_fault_follows_heartbeats_across_snapshots(monkeypatch) -> None:
     assert device._error_observed_at == between
     heartbeat_row(cover_open, pushed - 1)
     assert device._cached_fault_cleared()
+    device._remember_realtime_property(
+        {"siid": 1, "piid": 1, "value": clear[:5]}, None,
+        mqtt_received_monotonic=pushed + 0.5,
+    )
+    heartbeat_row(clear, pushed + 0.25)
+    assert not device._cached_fault_cleared()
     heartbeat_row(cover_open, pushed + 1)
     assert not device._cached_fault_cleared()
     # A queued message can be applied after a newer read.

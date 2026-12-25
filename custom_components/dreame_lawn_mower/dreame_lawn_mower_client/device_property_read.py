@@ -635,16 +635,20 @@ def record_response_heartbeat(
     The request time is the earliest the mower can have sampled the frame, so a
     fault announced while the read was in flight stays newer.
     """
-    if not isinstance(results, list | tuple) or any(
-        _successful_row([row])
-        for row in _property_rows(results, 2, 2, did=DreameMowerProperty.ERROR.value)
-    ):
-        # An explicit 2.2 answer in the same reply takes precedence.
+    if not isinstance(results, list | tuple):
         return
     rows = _property_rows(results, 1, 1)
     codes = lidax_heartbeat_codes(rows[0]["value"]) if _successful_row(rows) else None
     if codes is None:
         return
+    # A fault on 2.2 in the same reply counts even if the frame omits it.
+    codes |= {
+        row["value"]
+        for row in _property_rows(results, 2, 2, did=DreameMowerProperty.ERROR.value)
+        if _successful_row([row])
+        and type(row["value"]) is int
+        and not lidax_clear_error(row["value"])
+    }
     latest = device._heartbeat_codes
     if latest is None or latest[0] < requested_monotonic:
         device._heartbeat_codes = (requested_monotonic, codes)

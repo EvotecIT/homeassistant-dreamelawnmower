@@ -87,7 +87,7 @@ operations behind clear boundaries:
   failed or ambiguous result blocks movement. The integration never retries the
   movement command.
 - On the LiDAX Ultra 1200, a fault announced through `2.2` clears once a newer
-  status frame no longer reports it. The mower doesn't announce that a fault
+  status frame no longer reports it or any other fault. The mower doesn't announce that a fault
   has cleared.
 
 ## Help Expand Support

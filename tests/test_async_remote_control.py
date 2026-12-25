@@ -164,7 +164,8 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                     record_response_heartbeat(device, [{
                         "siid": 1, "piid": 1, "code": 0,
                         "value": [*heartbeat[:3], 128, *heartbeat[4:]],
-                    }], time.monotonic())
+                    }, {"siid": 2, "piid": 2, "code": 0, "value": -1}],
+                    time.monotonic())
                 elif case == "task_flags_heartbeat_fault_during_login":
                     await publish(1, 1, [*heartbeat[:3], 128, *heartbeat[4:]])
                 elif case == "task_change_during_login":
