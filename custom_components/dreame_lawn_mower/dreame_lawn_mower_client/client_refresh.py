@@ -227,6 +227,7 @@ async def async_update_device(
                 protocol = device._protocol.cloud
                 results: object = None
                 requested_monotonic = received_monotonic = 0.0
+                read_generation = getattr(device, "_mqtt_generation", 0)
                 if properties:
                     requests = build_device_property_request(
                         properties,
@@ -250,6 +251,7 @@ async def async_update_device(
                             if evidence_read is not None:
                                 evidence_read.begin(device)
                             requested_monotonic = time.monotonic()
+                            read_generation = getattr(device, "_mqtt_generation", 0)
                             results = await cloud.async_read_device_properties(
                                 client._descriptor.did,
                                 protocol._host,
@@ -320,9 +322,10 @@ async def async_update_device(
                         if video_read is not None:
                             video_read.require_same_connection(current)
                         fault_was_cleared = current._cached_fault_cleared()
-                        record_response_heartbeat(
-                            current, results, requested_monotonic,
-                        )
+                        if getattr(current, "_mqtt_generation", 0) == read_generation:
+                            record_response_heartbeat(
+                                current, results, requested_monotonic,
+                            )
                         try:
                             if poll_generation is not None:
                                 cache_polled_heartbeat(current, results)

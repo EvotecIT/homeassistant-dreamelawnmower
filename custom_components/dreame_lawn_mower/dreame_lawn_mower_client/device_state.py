@@ -376,9 +376,11 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                     and not lidax_clear_error(value)
                 ):
                     # A repeated code is new evidence even when it is unchanged.
-                    self._error_observed_at = (
+                    # An older reply must not replace a newer announcement.
+                    self._error_observed_at = max(
+                        getattr(self, "_error_observed_at", None) or 0.0,
                         time.monotonic() if observed_monotonic is None
-                        else observed_monotonic
+                        else observed_monotonic,
                     )
                 if data_id in self._dirty_data:
                     updated_at = self._dirty_data[data_id].update_time

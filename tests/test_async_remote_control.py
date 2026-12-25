@@ -47,7 +47,8 @@ from .test_async_cloud_session import (
     "heartbeat_stale_error", "heartbeat_fault", "heartbeat_unknown_byte",
     "heartbeat_failed_error", "heartbeat_newer_fault", "preflight_heartbeat",
     "heartbeat_null_error", "heartbeat_fault_clear_error",
-    "heartbeat_refused_drive", "heartbeat_repeated_fault_during_login",
+    "heartbeat_refused_drive", "heartbeat_reconnect",
+    "heartbeat_repeated_fault_during_login",
     "task_flags_heartbeat_fault_during_login",
     "retry_clear", "retry_fault", "retry_newer_fault", "task_flags_missing_error",
     "duplicate_error", "failed_error", "retry_null",
@@ -105,6 +106,7 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
     }
     stale_error = case in {
         "heartbeat_stale_error", "preflight_heartbeat", "heartbeat_refused_drive",
+        "heartbeat_reconnect",
         "heartbeat_repeated_fault_during_login",
     }
     during_retry = {
@@ -197,6 +199,8 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                     await publish(2, 2, 55)
             elif case in {"retry_null", "heartbeat_null_error"}:
                 values[2, 2] = None
+            if case == "heartbeat_reconnect":
+                await asyncio.to_thread(device._apply_connected_callback)
             if case == "heartbeat_newer_fault":
                 await publish(2, 2, 55)
             if case.endswith("missing_error") or (
@@ -432,6 +436,9 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
                         ))
                     with pytest.raises(error_type, match=error):
                         await move
+                    if case == "heartbeat_reconnect":
+                        # The reply belongs to the previous connection.
+                        assert not device._cached_fault_cleared()
                     # A refused drive still publishes that the old fault cleared.
                     assert verdicts[-1:] == [True] * (case == "heartbeat_refused_drive")
                     assert not writes

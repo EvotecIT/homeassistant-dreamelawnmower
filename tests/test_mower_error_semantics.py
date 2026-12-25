@@ -268,7 +268,8 @@ def test_lidax_fault_follows_heartbeats_across_snapshots(monkeypatch) -> None:
 
     def fault_row(observed: float) -> None:
         run_device_plan(device, device._handle_properties_plan(
-            [{"did": "2", "siid": 2, "piid": 2, "code": 0, "value": 73}],
+            [{"did": str(DreameMowerProperty.ERROR.value), "siid": 2, "piid": 2,
+              "code": 0, "value": 73}],
             observed_monotonic=observed,
         ))
 
@@ -279,12 +280,21 @@ def test_lidax_fault_follows_heartbeats_across_snapshots(monkeypatch) -> None:
 
     # A read is ordered by its own times, not by when it is applied.
     pushed = device._heartbeat_codes[0]
-    fault_row(pushed - 1)
+    announced = device._error_observed_at
+    fault_row(announced - 1)
+    assert device._error_observed_at == announced
+    between = (announced + pushed) / 2
+    fault_row(between)
+    assert device._error_observed_at == between
     heartbeat_row(cover_open, pushed - 1)
     assert device._cached_fault_cleared()
     heartbeat_row(cover_open, pushed + 1)
     assert not device._cached_fault_cleared()
     heartbeat_row(clear, pushed + 2)
+    assert device._cached_fault_cleared()
+    fault_row(pushed + 3)
+    assert not device._cached_fault_cleared()
+    heartbeat_row(clear, pushed + 4)
     assert device._cached_fault_cleared()
     # A clear frame from the previous connection is no longer evidence.
     device._apply_connected_callback()
