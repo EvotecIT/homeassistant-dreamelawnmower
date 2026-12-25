@@ -31,6 +31,7 @@ def _live_drive_state(device: DreameMowerDevice) -> tuple[object, ...]:
     return (
         device._mqtt_generation,
         device._task_state_changed_at,
+        device._error_observed_at,
         *(
             copy.deepcopy(device.data.get(prop.value))
             for prop in DRIVE_SAFETY_PROPERTIES
@@ -169,6 +170,7 @@ async def async_remote_control_step(
                 if baseline != _live_drive_state(live) or (
                     remote_read is not None
                     and (remote_read._newer_task_telemetry(live)
+                         or remote_read._heartbeat_fault_since_read(live)
                          or remote_read._conflicts(
                              live, refreshed_device.data.get(
                                  DreameMowerProperty.STATE.value, -1,
@@ -218,7 +220,10 @@ async def async_remote_control_step(
     except RemoteControlStateEvidenceError as error:
         report.update(preflight="blocked", reason=str(error))
         if "fault status" in str(error):
-            report.update(blocking_property="2.2", fault_evidence="not_clear")
+            report.update(
+                blocking_property="1.1" if "(1.1," in str(error) else "2.2",
+                fault_evidence="not_clear",
+            )
         if not check_only:
             raise
         return report

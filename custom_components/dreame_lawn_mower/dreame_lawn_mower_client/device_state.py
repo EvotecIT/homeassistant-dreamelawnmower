@@ -23,6 +23,7 @@ from .app_protocol import (
     MOWER_STATE_PROPERTY_KEY,
     MOWER_TASK_PROPERTY_KEY,
     MOWER_TIME_PROPERTY_KEY,
+    lidax_heartbeat_codes,
     meaningful_state_update,
     mower_realtime_property_name,
     mower_state_key,
@@ -31,6 +32,7 @@ from .device_property_read import (
     DRIVE_SAFETY_PROPERTIES,
     TASK_DECISION_PROPERTIES,
     build_device_property_request,
+    lidax_clear_error,
 )
 from .device_context import _DreameMowerDeviceContext
 from .device_code_semantics import (
@@ -164,6 +166,7 @@ from .map_decoder import DreameMowerMapDecoder
 from .mowing_preferences import MOWING_PREFERENCE_PROPERTY_KEY
 from .notice_events import remember_notice_events
 from .map_switch_events import is_map_switch_announcement
+from .models import heartbeat_reports_fault
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -207,6 +210,9 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
             )
             self._pending_property_callbacks = []
             self.realtime_properties.clear()
+            # A fault can recur while disconnected. The refresh after connecting
+            # reads the heartbeat again.
+            self._heartbeat_codes = None
             self.last_realtime_message = None
             if getattr(self, "_notice_events", None) is not None:
                 self._notice_events.reset_connection()
@@ -242,6 +248,7 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                 params = []
                 map_params = []
                 external_realtime_changed = False
+                fault_was_cleared = self._cached_fault_cleared()
                 for param in message["params"]:
                     matched_property = None
                     properties = [prop for prop in DreameMowerProperty]
@@ -278,6 +285,7 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                     )
                 known_property_changed = yield from self._handle_properties_plan(
                     params, notify=False, received_at=received_at,
+                    observed_monotonic=mqtt_received_monotonic,
                 )
                 if len(map_params) and self._map_manager:
                     yield MapProperties(self._map_manager, map_params)
@@ -285,7 +293,12 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                     self.last_realtime_message is not None
                     and remember_notice_events(self, self.last_realtime_message)
                 )
-                if known_property_changed or external_realtime_changed or notice_announced:
+                if (
+                    known_property_changed
+                    or external_realtime_changed
+                    or notice_announced
+                    or self._cached_fault_cleared() != fault_was_cleared
+                ):
                     self._property_changed()
 
     def _handle_properties(
@@ -333,7 +346,7 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
 
     def _handle_properties_plan(
         self, properties: object, *, notify: bool = True,
-        received_at: float | None = None,
+        received_at: float | None = None, observed_monotonic: float | None = None,
     ) -> Generator[DevicePlanEffect, Any, bool]:
         """Apply cached values before ordered, potentially asynchronous listeners."""
         if not isinstance(properties, list | tuple):
@@ -357,6 +370,18 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                 self._remember_unknown_property(did, prop)
             if prop["code"] == 0 and "value" in prop:
                 value = prop["value"]
+                if property_enum is DreameMowerProperty.ERROR and value is not None:
+                    observed_at = (
+                        time.monotonic() if observed_monotonic is None
+                        else observed_monotonic
+                    )
+                    last_fault_at = getattr(self, "_error_observed_at", None)
+                    if last_fault_at is not None and observed_at < last_fault_at:
+                        # An older reply must not replace a newer announcement.
+                        continue
+                    if not lidax_clear_error(value):
+                        # A repeated code is new evidence even when it is unchanged.
+                        self._error_observed_at = observed_at
                 if data_id in self._dirty_data:
                     updated_at = self._dirty_data[data_id].update_time
                     if (
@@ -625,6 +650,15 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                 )
             entry["active_session_started_at"] = active_session_started_at
         self.realtime_properties[key] = entry
+        if key == MOWER_RAW_STATUS_PROPERTY_KEY and mqtt_received_monotonic is not None:
+            codes = (
+                lidax_heartbeat_codes(value)
+                if payload.get("code") in (None, 0) else None
+            )
+            latest = getattr(self, "_heartbeat_codes", None)
+            if latest is None or latest[0] <= mqtt_received_monotonic:
+                # An unreadable frame still supersedes older reads.
+                self._heartbeat_codes = (mqtt_received_monotonic, codes)
         if meaningful_state_update(key, payload.get("code"), value):
             self._last_state_refresh = time.monotonic()
             if on_state is not None:
@@ -635,6 +669,15 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
         return switch_changed or key in _EXTERNAL_REALTIME_ANNOUNCEMENT_KEYS or (
             key in _EXTERNAL_REALTIME_UPDATE_KEYS and previous_value != value
         )
+
+    def _cached_fault_cleared(self) -> bool:
+        """Return whether a later heartbeat no longer reports the cached fault."""
+        info = getattr(self, "info", None)
+        return heartbeat_reports_fault(
+            self,
+            model=getattr(info, "model", None) if info else None,
+            error_code=self.data.get(DreameMowerProperty.ERROR.value),
+        ) is False
 
     def _request_properties(
         self,

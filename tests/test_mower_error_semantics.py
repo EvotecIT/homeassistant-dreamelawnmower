@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from threading import RLock
 from types import SimpleNamespace
 
@@ -12,11 +13,21 @@ from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
     device_code_semantics,
     device_plan_cleanup,
 )
+from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.app_protocol import (
+    lidax_heartbeat_codes,
+)
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.client import (
     DreameLawnMowerClient,
 )
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device import (
+    DreameMowerDevice,
     DreameMowerDeviceStatus,
+)
+from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device_action_plan import (  # noqa: E501
+    run_device_plan,
+)
+from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device_property_read import (  # noqa: E501
+    record_response_heartbeat,
 )
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.models import (
     DreameLawnMowerSnapshot,
@@ -150,6 +161,7 @@ def _snapshot(
     model: str = "dreame.mower.g2408",
     account_type: str = "dreame",
     previous_snapshot: DreameLawnMowerSnapshot | None = None,
+    heartbeat: tuple[list[int], float] | None = None,
 ) -> DreameLawnMowerSnapshot:
     descriptor = descriptor_from_cloud_record(
         {"did": "test", "model": model, "name": "Mower"},
@@ -168,11 +180,146 @@ def _snapshot(
             "value": state,
             "last_seen": realtime_state_last_seen,
         }
+    if heartbeat is not None:
+        codes = lidax_heartbeat_codes(heartbeat[0])
+        device._heartbeat_codes = None if codes is None else (heartbeat[1], codes)
+        device._error_observed_at = 100.0
     return snapshot_from_device(
         descriptor,
         device,
         previous_snapshot=previous_snapshot,
     )
+
+
+@pytest.mark.parametrize(
+    ("model", "cover_bit", "seen_at", "tail", "active"),
+    [
+        ("mova.mower.g2529d", False, 200.0, 0, False),
+        ("mova.mower.g2529d", True, 200.0, 0, True),
+        ("mova.mower.g2529d", False, 50.0, 0, True),
+        ("mova.mower.g2529d", False, 200.0, 1, True),
+        ("mova.mower.g2529c", False, 200.0, 0, True),
+    ],
+)
+def test_lidax_heartbeat_clears_only_an_older_fault_it_no_longer_reports(
+    model: str, cover_bit: bool, seen_at: float, tail: int, active: bool,
+) -> None:
+    # Frame from #338: the cover was closed, but 2.2 still held yesterday's 73.
+    frame = [206, *[0] * 10, 97, 1, 255, 132, 0, 252, 197, 127, tail, 206]
+    frame[10] = 0b10 if cover_bit else 0
+    snapshot = _snapshot(
+        73, "top_cover_open", model=model, account_type="mova", state="IDLE",
+        realtime_error_code=73, realtime_error_last_seen=100.0,
+        heartbeat=(frame, seen_at),
+    )
+
+    assert (snapshot.activity == "error") is active
+    assert snapshot.error_code == (73 if active else None)
+    assert snapshot.realtime_error_code == 73
+
+
+def test_lidax_fault_follows_heartbeats_across_snapshots(monkeypatch) -> None:
+    device = DreameMowerDevice("Garden", "host", "token")
+    device._ready = True
+    device.info = SimpleNamespace(
+        model="mova.mower.g2529d", firmware_version="test",
+        hardware_version="test", raw={},
+    )
+    descriptor = descriptor_from_cloud_record(
+        {"did": "test", "model": "mova.mower.g2529d", "name": "Mower"},
+        account_type="mova", country="eu",
+    )
+    assert descriptor is not None
+    updates: list[None] = []
+    monkeypatch.setattr(device, "schedule_update", lambda *_: None)
+    monkeypatch.setattr(device, "_property_changed", lambda: updates.append(None))
+    # Wall time runs backwards; only the order of receipt may count.
+    wall = iter(range(1000, 0, -1))
+    monkeypatch.setattr(time, "time", lambda: float(next(wall)))
+    clear = [206, *[0] * 10, 97, 1, 255, 132, 0, 252, 197, 127, 0, 206]
+    cover_open = [*clear[:10], 0b10, *clear[11:]]
+    snapshot = None
+
+    def receive(piid: tuple[int, int], value: object) -> tuple[bool, bool]:
+        nonlocal snapshot
+        updates.clear()
+        device._message_callback({
+            "method": "properties_changed",
+            "params": [{"siid": piid[0], "piid": piid[1], "value": value}],
+        })
+        snapshot = snapshot_from_device(
+            descriptor, device, previous_snapshot=snapshot,
+        )
+        return snapshot.error_code == 73, bool(updates)
+
+    receive((2, 1), 2)
+    assert receive((2, 2), 73) == (True, True)
+    receive((2, 1), 2)
+    # Each change of verdict must reach Home Assistant; repeats must not.
+    assert receive((1, 1), clear) == (False, True)
+    assert receive((1, 1), clear) == (False, False)
+    assert receive((1, 1), cover_open) == (True, True)
+    assert receive((1, 1), cover_open) == (True, False)
+    assert receive((1, 1), cover_open) == (True, False)
+    assert receive((1, 1), clear) == (False, True)
+    # Another fault keeps the error; an informational code doesn't.
+    emergency_stop = [*clear[:3], 128, *clear[4:]]
+    idle_timeout = [*clear[:9], 128, *clear[10:]]
+    assert lidax_heartbeat_codes(emergency_stop) == {23}
+    assert lidax_heartbeat_codes(idle_timeout) == {71}
+    assert receive((1, 1), emergency_stop)[0]
+    assert receive((1, 1), idle_timeout) == (False, True)
+    # The same code announced again is new, although its value is unchanged.
+    assert receive((2, 2), 73) == (True, True)
+    assert receive((1, 1), clear) == (False, True)
+
+    def fault_row(observed: float, code: int = 73) -> None:
+        run_device_plan(device, device._handle_properties_plan(
+            [{"did": str(DreameMowerProperty.ERROR.value), "siid": 2, "piid": 2,
+              "code": 0, "value": code}],
+            observed_monotonic=observed,
+        ))
+
+    def heartbeat_row(frame: list[int], requested: float) -> None:
+        record_response_heartbeat(
+            device, [{"siid": 1, "piid": 1, "code": 0, "value": frame}], requested,
+        )
+
+    # A read is ordered by its own times, not by when it is applied.
+    pushed = device._heartbeat_codes[0]
+    announced = device._error_observed_at
+    fault_row(announced - 1, 23)
+    fault_row(announced - 1, -1)
+    assert device.data[DreameMowerProperty.ERROR.value] == 73
+    assert device._error_observed_at == announced
+    between = (announced + pushed) / 2
+    fault_row(between)
+    assert device._error_observed_at == between
+    heartbeat_row(cover_open, pushed - 1)
+    assert device._cached_fault_cleared()
+    device._remember_realtime_property(
+        {"siid": 1, "piid": 1, "value": clear[:5]}, None,
+        mqtt_received_monotonic=pushed + 0.5,
+    )
+    heartbeat_row(clear, pushed + 0.25)
+    assert not device._cached_fault_cleared()
+    heartbeat_row(cover_open, pushed + 1)
+    assert not device._cached_fault_cleared()
+    # A queued message can be applied after a newer read.
+    device._remember_realtime_property(
+        {"siid": 1, "piid": 1, "value": clear}, None,
+        mqtt_received_monotonic=pushed,
+    )
+    assert not device._cached_fault_cleared()
+    heartbeat_row(clear, pushed + 2)
+    assert device._cached_fault_cleared()
+    fault_row(pushed + 3)
+    assert not device._cached_fault_cleared()
+    heartbeat_row(clear, pushed + 4)
+    assert device._cached_fault_cleared()
+    # A clear frame from the previous connection is no longer evidence.
+    device._apply_connected_callback()
+    assert not device._cached_fault_cleared()
 
 
 @pytest.mark.parametrize(

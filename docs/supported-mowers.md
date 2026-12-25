@@ -80,10 +80,15 @@ operations behind clear boundaries:
 - Manual driving remains a supervised diagnostic action with strict mower-state
   and battery guards. **Manual Drive Safe** describes the last snapshot.
   Before moving a MOVA LiDAX Ultra 1200, the integration checks fault
-  property `2.2` again. If the reply omits it or returns an empty value
-  with a success code, the integration requests that property once more.
-  A missing, failed or ambiguous result blocks movement. The integration
-  never retries the movement command.
+  property `2.2` again. Firmware `4.3.6_0567` leaves that property out, so the
+  integration then uses the fault bits in a status frame (`1.1`) received
+  during the same check, as the vendor app does. Any reported code blocks
+  movement. Without a current frame it requests `2.2` once more, and a missing,
+  failed or ambiguous result blocks movement. The integration never retries the
+  movement command.
+- On the LiDAX Ultra 1200, a fault announced through `2.2` clears once a newer
+  status frame no longer reports it or any other fault. The mower doesn't announce that a fault
+  has cleared.
 
 ## Help Expand Support
 

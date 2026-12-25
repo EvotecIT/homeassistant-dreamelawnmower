@@ -456,7 +456,7 @@ def test_message_callback_applies_known_and_realtime_state_under_one_lock() -> N
 
     def handle_properties(
         properties: list[dict[str, object]], *, notify: bool = True,
-        received_at: float | None = None,
+        received_at: float | None = None, observed_monotonic=None,
     ):
         nonlocal lock_owned_during_update
         lock_owned_during_update = device._state_lock._is_owned()

@@ -17,6 +17,7 @@ from .device_property_read import (
     build_device_property_request,
     cache_polled_heartbeat,
     project_drive_state,
+    record_response_heartbeat,
 )
 from .device_types import DreameMowerProperty
 from .exceptions import (
@@ -225,6 +226,8 @@ async def async_update_device(
                     )
                 protocol = device._protocol.cloud
                 results: object = None
+                requested_monotonic = received_monotonic = 0.0
+                read_generation = getattr(device, "_mqtt_generation", 0)
                 if properties:
                     requests = build_device_property_request(
                         properties,
@@ -247,6 +250,8 @@ async def async_update_device(
                             evidence_read = video_read or remote_read
                             if evidence_read is not None:
                                 evidence_read.begin(device)
+                            requested_monotonic = time.monotonic()
+                            read_generation = getattr(device, "_mqtt_generation", 0)
                             results = await cloud.async_read_device_properties(
                                 client._descriptor.did,
                                 protocol._host,
@@ -259,6 +264,7 @@ async def async_update_device(
                             remote_read is not None
                             and isinstance(results, list | tuple)
                             and remote_read.needs_fault_read(results)
+                            and remote_read.heartbeat_codes(device, results) is None
                         ):
                             # Keep the original telemetry window and deadline. Only
                             # the missing read can be repeated, never the drive command.
@@ -276,7 +282,11 @@ async def async_update_device(
                                     [query],
                                     deadline=rpc_deadline,
                                 )
-                            results = remote_read.with_fault_reply(results, reply)
+                            results = remote_read.with_fault_reply(
+                                device, results, reply,
+                            )
+
+                    received_monotonic = time.monotonic()
 
                 if drive_preview:
                     # Do not enter the normal update plan. State transitions
@@ -311,6 +321,11 @@ async def async_update_device(
                     if properties and not poll_superseded(current):
                         if video_read is not None:
                             video_read.require_same_connection(current)
+                        fault_was_cleared = current._cached_fault_cleared()
+                        if getattr(current, "_mqtt_generation", 0) == read_generation:
+                            record_response_heartbeat(
+                                current, results, requested_monotonic,
+                            )
                         try:
                             if poll_generation is not None:
                                 cache_polled_heartbeat(current, results)
@@ -320,6 +335,7 @@ async def async_update_device(
                                 require_fresh_state=force_request_properties,
                                 video_read=video_read,
                                 remote_read=remote_read,
+                                received_monotonic=received_monotonic,
                             )
                         except (
                             RemoteControlStateEvidenceError, VideoStateEvidenceError,
@@ -327,6 +343,10 @@ async def async_update_device(
                             raise
                         except Exception as err:
                             raise DeviceUpdateFailedException(err) from None
+                        finally:
+                            # The verdict stays valid when a drive is refused.
+                            if current._cached_fault_cleared() != fault_was_cleared:
+                                current._property_changed()
                     yield from current._finish_update_plan()
 
                 await async_run_device_plan(

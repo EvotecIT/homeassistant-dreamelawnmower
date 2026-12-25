@@ -320,6 +320,35 @@ def _active_task_metadata(
     )
 
 
+def heartbeat_reports_fault(
+    device: Any, *, model: str | None, error_code: int | None,
+) -> bool | None:
+    """Return whether a newer heartbeat still reports the cached fault.
+
+    The LiDAX Ultra 1200 announces a fault once on 2.2 and does not announce
+    that it cleared. The result is None when no newer heartbeat can tell, or when
+    it reports a different fault instead.
+    """
+    heartbeat = getattr(device, "_heartbeat_codes", None)
+    error_observed_at = getattr(device, "_error_observed_at", None)
+    if (
+        model != LIDAX_ULTRA_1200_MODEL
+        or error_code is None
+        or heartbeat is None
+        or heartbeat[1] is None
+        or error_observed_at is None
+        or heartbeat[0] <= error_observed_at
+    ):
+        return None
+    if error_code in heartbeat[1]:
+        return True
+    # Snapshot errors also block starting a task. Keep the old error while the
+    # mower reports another fault that it hasn't announced on 2.2 yet.
+    if any(mower_fault_code(code, model=model) is not None for code in heartbeat[1]):
+        return None
+    return False
+
+
 def _fault_recovery_confirmed(
     previous_snapshot: DreameLawnMowerSnapshot | None,
     *,
@@ -1344,10 +1373,20 @@ def snapshot_from_device(
     raw_charging = None if raw_charging_source is None else bool(raw_charging_source)
     confirmed_at_station = bool(raw_docked or raw_charging)
 
+    heartbeat_fault = heartbeat_reports_fault(
+        device, model=descriptor.model, error_code=error_code,
+    )
+    if has_error and state != "error" and heartbeat_fault is False:
+        error_code = None
+        error_name = None
+        error_text = None
+        has_error = False
+        error_source = None
+
     suppressed_error_code: int | None = None
     suppressed_realtime_error_last_seen: float | None = None
     error_suppression_active = False
-    if has_error and _fault_recovery_confirmed(
+    if has_error and not heartbeat_fault and _fault_recovery_confirmed(
         previous_snapshot,
         current_state=state,
         current_state_is_operational=(
