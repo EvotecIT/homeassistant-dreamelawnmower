@@ -203,6 +203,11 @@ def test_downloaded_diagnostics_combines_report_entities_and_recent_events(
     )
 
     del entry.runtime_data
-    unloaded = asyncio.run(diagnostics_module.async_get_config_entry_diagnostics(hass, entry))
-    assert unloaded["coordinator"] == {"has_snapshot": False, "last_update_success": None}
+    unloaded = asyncio.run(
+        diagnostics_module.async_get_config_entry_diagnostics(hass, entry)
+    )
+    assert unloaded["coordinator"] == {
+        "has_snapshot": False,
+        "last_update_success": None,
+    }
     assert "entry" not in unloaded

@@ -103,6 +103,7 @@ def test_coordinator_diagnostics_sanitize_last_failure() -> None:
     )
 
     assert diagnostics == {
+        "has_snapshot": False,
         "last_drive_check": None,
         "mqtt": None,
         "last_update_success": False,
