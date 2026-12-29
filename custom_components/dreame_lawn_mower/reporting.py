@@ -104,6 +104,7 @@ def build_coordinator_diagnostics(coordinator: object) -> dict[str, Any]:
                 "collection_error": sanitize_diagnostic_text(err),
             }
     return {
+        "has_snapshot": getattr(coordinator, "data", None) is not None,
         "last_update_success": getattr(coordinator, "last_update_success", None),
         "last_drive_check": getattr(
             getattr(coordinator, "client", None), "last_drive_check", None

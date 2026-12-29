@@ -57,7 +57,7 @@ def test_downloaded_diagnostics_combines_report_entities_and_recent_events(
     )
 
     async def _refresh() -> None:
-        return None
+        raise AssertionError("Downloading diagnostics must preserve the failed update")
 
     event_store = DreameLawnMowerDiagnosticEventStore()
     event_store.record(
@@ -69,8 +69,8 @@ def test_downloaded_diagnostics_combines_report_entities_and_recent_events(
         data=snapshot,
         client=SimpleNamespace(_device=device),
         diagnostic_events=event_store,
-        last_update_success=True,
-        last_exception=None,
+        last_update_success=False,
+        last_exception=TimeoutError("timeout"),
         update_interval=timedelta(seconds=30),
         async_request_refresh=_refresh,
         video_diagnostics_provider=lambda: {
@@ -169,6 +169,9 @@ def test_downloaded_diagnostics_combines_report_entities_and_recent_events(
         diagnostics_module.async_get_config_entry_diagnostics(hass, entry)
     )
 
+    assert payload["coordinator"]["has_snapshot"] is True
+    assert payload["coordinator"]["last_update_success"] is False
+    assert payload["coordinator"]["last_exception_type"] == "TimeoutError"
     assert payload["diagnostic_schema_version"] == 12
     assert payload["report_context"]["integration_version"] == "0.3.0"
     assert payload["report_context"]["home_assistant"]["arch"] == "aarch64"
@@ -198,3 +201,8 @@ def test_downloaded_diagnostics_combines_report_entities_and_recent_events(
     assert payload["recent_events"][0]["message"] == (
         "accessToken=**REDACTED** failed"
     )
+
+    del entry.runtime_data
+    unloaded = asyncio.run(diagnostics_module.async_get_config_entry_diagnostics(hass, entry))
+    assert unloaded["coordinator"] == {"has_snapshot": False, "last_update_success": None}
+    assert "entry" not in unloaded

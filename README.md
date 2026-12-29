@@ -210,3 +210,9 @@ For a native app connected to the same Home Assistant setup:
   on iPhone, iPad, Apple Watch, and Mac.
 
 Neither app is required to use this project.
+
+### Support diagnostics
+
+Download diagnostics before retrying a failed update. The report uses the cached mower
+snapshot and preserves the last update result without requesting another refresh. A
+snapshot can remain available after a timeout. Review the file before sharing it.
