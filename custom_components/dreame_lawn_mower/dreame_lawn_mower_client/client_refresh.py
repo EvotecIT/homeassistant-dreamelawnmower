@@ -258,6 +258,7 @@ async def async_update_device(
                                 request_id,
                                 requests,
                                 deadline=rpc_deadline,
+                                strict_response=remote_read is not None,
                             )
 
                         if (
@@ -281,6 +282,7 @@ async def async_update_device(
                                     client._descriptor.did, protocol._host, fault_id,
                                     [query],
                                     deadline=rpc_deadline,
+                                    strict_response=True,
                                 )
                             results = remote_read.with_fault_reply(
                                 device, results, reply,
@@ -335,6 +337,8 @@ async def async_update_device(
                                 require_fresh_state=force_request_properties,
                                 video_read=video_read,
                                 remote_read=remote_read,
+                                requested_monotonic=requested_monotonic,
+                                read_generation=read_generation,
                                 received_monotonic=received_monotonic,
                             )
                         except (

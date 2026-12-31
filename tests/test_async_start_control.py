@@ -303,6 +303,7 @@ def test_fresh_start_checks_permission_after_task_control_wait(monkeypatch):
             client.async_refresh_authoritative_snapshot = AsyncMock(
                 return_value=SimpleNamespace(
                     docked=True, mowing_session_active=False, task_resumable=False,
+                    error_code=0,
                 ),
             )
             client._async_require_active_task_map = AsyncMock()
@@ -322,6 +323,102 @@ def test_fresh_start_checks_permission_after_task_control_wait(monkeypatch):
                 client._async_call_start_mowing_with_session_identity.assert_not_awaited()
             finally:
                 await client.async_close()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("stage", ["map", "login", "connect", "state", "clear"])
+def test_a1_lift_during_scheduled_start_prevents_dispatch(monkeypatch, stage):
+    from dataclasses import replace
+
+    from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
+        client_core,
+        exceptions,
+        models,
+    )
+
+    from .test_scheduled_mowing import a1_read
+
+    strings = cloud_strings("dreame")
+    requests = []
+
+    async def scenario():
+        logged_in = False
+
+        async def handler(request):
+            nonlocal logged_in
+            if request.path == strings[17]:
+                logged_in = True
+                if stage == "login":
+                    device.data[DreameMowerProperty.ERROR.value] = 0
+                return web.json_response(login_response(strings))
+            requests.append(await request.json())
+            return web.json_response({"code": 0, "data": {"result": {"code": 0}}})
+
+        async with server(monkeypatch, handler), ClientSession() as session:
+            client = client_for(session)
+            fake, _, _ = configure_start(client)
+            device = client._device
+            # The start plan updates local state before the final send guard.
+            fake.capability.new_state = True
+            fake._update_status = device._update_status
+            device._property_update_callback = {}
+            device._property_changed = lambda: None
+            device._ready = True
+            monkeypatch.setattr(
+                type(device), "cloud_connected", property(lambda _: True),
+            )
+            _, _, _, evidence = a1_read()
+            device._mqtt_generation = evidence["read_generation"]
+            device._fresh_task_state = evidence
+            client._descriptor = replace(
+                client._descriptor, model="dreame.mower.g2540d",
+            )
+            base = models.DreameLawnMowerSnapshot(
+                descriptor=client._descriptor, available=True, online=True,
+                state="charging_completed", state_name="Charged", activity="docked",
+                battery_level=100, docked=True,
+            )
+            monkeypatch.setattr(
+                client_core, "snapshot_from_device", lambda *a, **k: base,
+            )
+            snapshot = client._snapshot_from_device(device, fresh_task_state=True)
+            assert snapshot._scheduled_fault_read is not None
+            client.async_refresh_authoritative_snapshot = AsyncMock(
+                return_value=snapshot,
+            )
+
+            async def check_map(*args):
+                if stage == "map":
+                    device.data[DreameMowerProperty.ERROR.value] = 0
+
+            client._async_require_active_task_map = check_map
+            connect = session.connector.connect
+
+            async def connect_after_lift(*args, **kwargs):
+                if logged_in and stage == "state":
+                    await asyncio.to_thread(device._message_callback, {
+                        "method": "properties_changed",
+                        "params": [{"siid": 2, "piid": 1, "value": 4}],
+                    })
+                    assert device._task_announcement_at is not None
+                if logged_in and stage == "connect":
+                    device.data[DreameMowerProperty.ERROR.value] = 0
+                return await connect(*args, **kwargs)
+
+            monkeypatch.setattr(session.connector, "connect", connect_after_lift)
+            try:
+                operation = client.async_start_fresh_mowing(expected_map_index=2)
+                if stage == "clear":
+                    await operation
+                    assert device._task_state_changed_at is not None
+                    assert len(requests) == 1
+                else:
+                    with pytest.raises(exceptions.MowingAdmissionRevokedError):
+                        await operation
+                    assert requests == []
+            finally:
+                await client.async_close()
+
     asyncio.run(scenario())
 
 
@@ -346,6 +443,7 @@ def test_permission_rechecked_at_native_http_dispatch(monkeypatch):
             client.async_refresh_authoritative_snapshot = AsyncMock(
                 return_value=SimpleNamespace(
                     docked=True, mowing_session_active=False, task_resumable=False,
+                    error_code=0,
                 ),
             )
             checks = []

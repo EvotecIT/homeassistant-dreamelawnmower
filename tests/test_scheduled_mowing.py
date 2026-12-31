@@ -154,6 +154,103 @@ def entity_with_evidence():
     return entity, snapshot, weather, native
 
 
+def a1_read():
+    import time
+
+    from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
+        device_property_read,
+        device_types,
+    )
+
+    device = SimpleNamespace(
+        property_mapping=device_types.DreameMowerPropertyMapping,
+        realtime_properties={}, _mqtt_generation=3,
+    )
+    frame = [206, *([0] * 10), 100, 49, 255, 0, 0, 128, 187, 127, 206]
+    device_property_read._record_fresh_property_evidence(
+        device, [
+            {"siid": 2, "piid": 1, "code": 0, "value": 1},
+            {"siid": 1, "piid": 1, "code": 0, "value": frame},
+        ], time.monotonic(), 3,
+    )
+    entity, snapshot, _, _ = entity_with_evidence()
+    snapshot.descriptor = SimpleNamespace(model="dreame.mower.g2540d")
+    snapshot.state = "charging_completed"
+    snapshot.battery_level = 100
+    snapshot.error_name = "no_error"
+    snapshot.error_code = None
+    return entity, snapshot, device, device._fresh_task_state
+
+
+def test_a1_pro_requires_fresh_idle_heartbeat_even_with_no_error_label():
+    entity, snapshot, device, evidence = a1_read()
+    assert asyncio.run(async_start_scheduled_mowing(entity))["status"] == "skipped"
+    assert schedule_start.fresh_fault_clear(device, snapshot, evidence)
+    snapshot._scheduled_fault_read = (
+        evidence["read_generation"], evidence["requested_monotonic"],
+    )
+    assert asyncio.run(async_start_scheduled_mowing(entity))["status"] == "submitted"
+    entity.coordinator.client.async_start_fresh_mowing.assert_awaited_once()
+
+
+@pytest.mark.parametrize("bit", range(80))
+def test_a1_pro_rejects_every_nonempty_device_code_bit(bit):
+    _, snapshot, device, evidence = a1_read()
+    evidence["heartbeat"]["value"][1 + bit // 8] |= 1 << (bit % 8)
+    assert not schedule_start.fresh_fault_clear(device, snapshot, evidence)
+
+
+@pytest.mark.parametrize("case", [
+    "missing", "malformed", "bad_marker", "busy", "expired", "reconnect",
+    "newer_fault", "pending", "newer_frame", "rejected", "duplicate", "other_model",
+    "lifted", "cached_fault", "realtime_fault", "suppressed", "battery",
+])
+def test_a1_pro_ambiguous_fault_state_never_dispatches(case):
+    entity, snapshot, device, evidence = a1_read()
+    raw = evidence["heartbeat"]["value"]
+    if case == "missing":
+        del evidence["heartbeat"]
+    elif case == "malformed":
+        raw.pop()
+    elif case == "bad_marker":
+        raw[0] = 0
+    elif case == "busy":
+        raw[12] = 5
+    elif case == "expired":
+        evidence["requested_monotonic"] -= 60
+    elif case == "reconnect":
+        device._mqtt_generation += 1
+    elif case == "newer_fault":
+        device._error_observed_at = evidence["requested_monotonic"] + 1
+    elif case == "pending":
+        device._native_drive_telemetry_pending = lambda: True
+    elif case == "newer_frame":
+        device._heartbeat_codes = (evidence["requested_monotonic"] + 1, None)
+    elif case == "rejected":
+        evidence["fault_rows"] = [{"code": -1}]
+    elif case == "duplicate":
+        evidence["fault_rows"] = [{"code": 0, "value": None}] * 2
+    elif case == "other_model":
+        snapshot.descriptor.model = "dreame.mower.g2422"
+    elif case == "lifted":
+        evidence["fault_rows"] = [{"code": 0, "value": 0}]
+    elif case == "cached_fault":
+        snapshot.raw_error_code = 73
+    elif case == "realtime_fault":
+        snapshot.realtime_error_code = 19
+    elif case == "suppressed":
+        snapshot._error_suppression_active = True
+    elif case == "battery":
+        snapshot.battery_level = 99
+    if schedule_start.fresh_fault_clear(device, snapshot, evidence):
+        snapshot._scheduled_fault_read = (
+            evidence["read_generation"], evidence["requested_monotonic"],
+        )
+    result = asyncio.run(async_start_scheduled_mowing(entity))
+    assert result["reason"] == "fault_or_unknown_fault_state"
+    entity.coordinator.client.async_start_fresh_mowing.assert_not_awaited()
+
+
 def test_skipped_run_refreshes_evidence_but_sends_no_mower_action():
     entity, snapshot, _weather, _native = entity_with_evidence()
     snapshot.task_resumable = True

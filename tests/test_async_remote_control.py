@@ -470,6 +470,49 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
     asyncio.run(scenario())
 
 
+def test_drive_timeout_before_dispatch_does_not_claim_delivery(monkeypatch):
+    strings = cloud_strings("mova")
+    methods = []
+
+    async def handler(request):
+        if request.path == strings[17]:
+            return web.json_response(login_response(strings))
+        methods.append((await request.json())["data"]["method"])
+        return web.json_response({"code": 80001})
+
+    async def scenario():
+        for attr in ("cloud_connected", "device_connected"):
+            monkeypatch.setattr(DreameMowerDevice, attr, property(lambda _: True))
+        async with server(monkeypatch, handler), ClientSession() as session:
+            client = DreameLawnMowerClient(
+                **{**OPTIONS, "account_type": "mova"},
+                descriptor=DreameLawnMowerDescriptor(
+                    did="42", name="Garden", model="mova.mower.g2529d",
+                    display_model="LiDAX Ultra", account_type="mova", country="eu",
+                ), session=session,
+            )
+            device = client._ensure_device()
+            device._protocol.cloud._host = "host"
+            device._ready = True
+            device.available = True
+            device._last_settings_request = time.time()
+            device.data[DreameMowerProperty.STATE.value] = DreameMowerState.PAUSED
+            try:
+                with pytest.raises(
+                    RemoteControlStateEvidenceError, match="No remote control",
+                ):
+                    await client.async_remote_control_move_step(velocity=100)
+                assert client.last_drive_check["delivery"] == "not_sent"
+                assert not client.last_drive_check["dispatched"]
+                assert client.last_drive_check["cloud_code"] == 80001
+                assert methods == ["get_properties"]
+                assert not device._remote_control
+            finally:
+                await client.async_close()
+
+    asyncio.run(scenario())
+
+
 def configure(client, *, blocked=False, refresh_error=False):
     device = client._device
     client._async_update_device = AsyncMock(
@@ -536,6 +579,12 @@ def test_remote_native_property(monkeypatch, account, case):
                     0 if case in {"unsafe", "refresh_failed", "replaced"} else 1)
                 assert client._async_update_device.await_count == (0 if stop else 1)
                 assert state._remote_control == bool(requests)
+                if case == "rejected":
+                    report = client.last_drive_check
+                    assert report["transport"] == "cloud"
+                    assert report["cloud_code"] == 80001
+                    assert report["dispatched"] and report["delivery"] == "unconfirmed"
+                    assert "after dispatch" in report["reason"]
                 assert not client._cloud_read_tasks
             finally:
                 await client.async_close()

@@ -188,6 +188,7 @@ _EXTERNAL_REALTIME_ANNOUNCEMENT_KEYS = frozenset(
 
 class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
     _task_state_changed_at: float | None = None
+    _task_announcement_at: float | None = None
 
     def _connected_callback(self) -> None:
         if not self._ready:
@@ -347,6 +348,7 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
     def _handle_properties_plan(
         self, properties: object, *, notify: bool = True,
         received_at: float | None = None, observed_monotonic: float | None = None,
+        authoritative_batch: bool = False,
     ) -> Generator[DevicePlanEffect, Any, bool]:
         """Apply cached values before ordered, potentially asynchronous listeners."""
         if not isinstance(properties, list | tuple):
@@ -365,6 +367,10 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
             did = int(prop["did"])
             property_enum = self._property_enum_from_payload(prop, did)
             data_id = property_enum.value if property_enum is not None else did
+            if not authoritative_batch and property_enum in TASK_DECISION_PROPERTIES:
+                # External reports supersede scheduled decisions even when
+                # repeated or discarded. Local optimistic updates do not.
+                self._task_announcement_at = time.monotonic()
             property_name = self._property_name(data_id)
             if property_enum is None:
                 self._remember_unknown_property(did, prop)
@@ -379,7 +385,11 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                     if last_fault_at is not None and observed_at < last_fault_at:
                         # An older reply must not replace a newer announcement.
                         continue
-                    if not lidax_clear_error(value):
+                    if not lidax_clear_error(value) or (
+                        value == 0
+                        and getattr(getattr(self, "info", None), "model", None)
+                        in {"dreame.mower.g2540d", "g2540d"}
+                    ):
                         # A repeated code is new evidence even when it is unchanged.
                         self._error_observed_at = observed_at
                 if data_id in self._dirty_data:

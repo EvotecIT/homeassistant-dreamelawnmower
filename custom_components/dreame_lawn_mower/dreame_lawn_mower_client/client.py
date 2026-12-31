@@ -230,6 +230,8 @@ from .schedule import (
 from .schedule import decode_schedule_payload_text as decode_schedule_payload_text
 from .schedule import encode_schedule_payload_text as encode_schedule_payload_text
 from .schedule import schedule_task_summary as schedule_task_summary
+from .schedule_start import scheduled_admission as _scheduled_admission
+from .schedule_start import scheduled_fault_clear as _scheduled_fault_clear
 from .vector_map import parse_batch_vector_map as parse_batch_vector_map
 from .vector_map import render_vector_map_png as render_vector_map_png
 from .vector_map import vector_map_to_details as vector_map_to_details
@@ -905,10 +907,12 @@ class DreameLawnMowerClient(
             baseline.task_resumable is not False
             or baseline.mowing_session_active is not False
             or baseline.docked is not True
+            or not _scheduled_fault_clear(baseline)
         ):
             raise _DreameLawnMowerCommandRejectedError(
                 "A fresh scheduled run requires a docked mower with no existing task."
             )
+        admission = _scheduled_admission(self, baseline, admission)
         if expected_map_index is not None:
             await self._async_require_active_task_map(
                 expected_map_index, "scheduled mowing",
@@ -1161,6 +1165,8 @@ class DreameLawnMowerClient(
             requested_target_ids=requested_zone_ids,
             require_inactive_task=require_inactive_task,
         )
+        if require_inactive_task:
+            admission = _scheduled_admission(self, baseline, admission)
         await self._async_require_active_task_map(expected_map_index, "zone mowing")
         if admission is not None and not admission():
             raise _MowingAdmissionRevokedError(
@@ -1217,6 +1223,8 @@ class DreameLawnMowerClient(
             _MOWING_TASK_EDGE,
             require_inactive_task=require_inactive_task,
         )
+        if require_inactive_task:
+            admission = _scheduled_admission(self, baseline, admission)
         await self._async_require_active_task_map(expected_map_index, "edge mowing")
         if admission is not None and not admission():
             raise _MowingAdmissionRevokedError(
@@ -1267,6 +1275,8 @@ class DreameLawnMowerClient(
             requested_target_ids=requested_spot_ids,
             require_inactive_task=require_inactive_task,
         )
+        if require_inactive_task:
+            admission = _scheduled_admission(self, baseline, admission)
         await self._async_require_active_task_map(expected_map_index, "spot mowing")
         if admission is not None and not admission():
             raise _MowingAdmissionRevokedError(
@@ -1314,6 +1324,7 @@ class DreameLawnMowerClient(
         """Reject repeat targeted commands that lack new-task evidence."""
         if require_inactive_task and (
             baseline.docked is not True
+            or not _scheduled_fault_clear(baseline)
             or baseline.mowing_session_active is not False
             or baseline.task_resumable is not False
         ):
@@ -1513,7 +1524,7 @@ class DreameLawnMowerClient(
         try:
             response = await async_command_app_action(
                 self, action, deadline=time.monotonic() + 20,
-                on_dispatch=guard_dispatch if admission else None,
+                on_send=guard_dispatch if admission else None,
             )
         except DeviceException as err:
             raise DreameLawnMowerConnectionError(str(err)) from err

@@ -567,6 +567,8 @@ def apply_device_property_response_plan(
     require_fresh_state: bool,
     video_read: LidaxVideoStateRead | None = None,
     remote_read: LidaxRemoteControlRead | None = None,
+    requested_monotonic: float | None = None,
+    read_generation: int | None = None,
     received_monotonic: float | None = None,
 ) -> Generator["DevicePlanEffect", Any, bool]:
     """Apply the same validated response through the caller's transport driver.
@@ -580,7 +582,9 @@ def apply_device_property_response_plan(
             if remote_read.fault_from_heartbeat and isinstance(results, list | tuple):
                 results = remote_read.without_empty_fault(results)
         try:
-            received_at = _record_fresh_property_evidence(device, results)
+            received_at = _record_fresh_property_evidence(
+                device, results, requested_monotonic, read_generation,
+            )
         except DeviceUpdateFailedException:
             if remote_read is not None:
                 remote_read.record(device, results)
@@ -606,6 +610,7 @@ def apply_device_property_response_plan(
             remote_read.has_task_evidence = True
         return (yield from device._handle_properties_plan(
             results, received_at=received_at, observed_monotonic=received_monotonic,
+            authoritative_batch=True,
         ))
     return (yield from device._handle_properties_plan(
         results, observed_monotonic=received_monotonic,
@@ -615,6 +620,8 @@ def apply_device_property_response_plan(
 def _record_fresh_property_evidence(
     device: "DreameMowerDevice",
     results: object,
+    requested_monotonic: float | None = None,
+    read_generation: int | None = None,
 ) -> float:
     """Record validated decision evidence while the caller owns the state lock."""
     evidence = require_fresh_task_properties(results, device.property_mapping)
@@ -622,6 +629,9 @@ def _record_fresh_property_evidence(
     device._fresh_task_state = {
         **copy.deepcopy(evidence),
         "received_at": observed_at,
+        "requested_monotonic": requested_monotonic,
+        "read_generation": read_generation,
+        "fault_rows": copy.deepcopy(LidaxRemoteControlRead.fault_rows(results)),
     }
     _cache_property_heartbeat(device, evidence, observed_at)
     return observed_at

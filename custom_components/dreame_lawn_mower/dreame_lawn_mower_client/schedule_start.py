@@ -2,8 +2,111 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from typing import Any
+
+from .device_code_semantics import mower_device_code_name
+from .device_types import DreameMowerProperty
+from .wire_values import normalize_byte_array
+
+
+def fresh_fault_clear(device: Any, snapshot: Any, evidence: Mapping[str, Any]) -> bool:
+    """Use only the current property batch, never a cached no-error label."""
+    started = evidence.get("requested_monotonic")
+    pending = getattr(device, "_native_drive_telemetry_pending", None)
+    if (
+        snapshot.descriptor.model != "dreame.mower.g2540d"
+        or not isinstance(started, (float, int))
+        or not 0 <= time.monotonic() - started <= 20
+        or type(evidence.get("read_generation")) is not int
+        or getattr(device, "_mqtt_generation", None) != evidence.get("read_generation")
+        or (getattr(device, "_error_observed_at", None) or 0) >= started
+        or (getattr(device, "_task_announcement_at", None) or 0) >= started
+        or (pending is not None and pending())
+    ):
+        return False
+    latest = getattr(device, "_heartbeat_codes", None)
+    if latest is not None and latest[0] > started:
+        return False
+    rows = evidence.get("fault_rows")
+    if not isinstance(rows, list) or len(rows) > 1:
+        return False
+    if rows:
+        row = rows[0]
+        if type(row.get("code")) is not int or row["code"] != 0:
+            return False
+        value = row.get("value")
+        if value is not None and (type(value) is not int or value != -1):
+            return False
+    # A1 Pro 2000, issue #358. The app scans bytes 1..10 for device
+    # codes. Require the observed idle dock shape and reject even unknown bits.
+    heartbeat = evidence.get("heartbeat")
+    if not isinstance(heartbeat, Mapping) or type(heartbeat.get("code")) is not int:
+        return False
+    raw = normalize_byte_array(heartbeat.get("value"))
+    return bool(
+        heartbeat["code"] == 0 and raw and len(raw) == 20
+        and raw[0] == raw[-1] == 0xCE and not any(raw[1:11])
+        and 20 <= raw[11] <= 100 and raw[11] == snapshot.battery_level
+        and raw[12:15] == (49, 255, 0)
+        and snapshot.state == "charging_completed"
+    )
+
+
+def scheduled_fault_clear(snapshot: Any) -> bool:
+    """Keep live faults, notices and suppressed faults stronger than a clear read."""
+    model = getattr(getattr(snapshot, "descriptor", None), "model", None)
+    if model != "dreame.mower.g2540d":
+        code = getattr(snapshot, "error_code", None)
+        return (
+            type(code) is int and code == 0
+            and mower_device_code_name(code, model=model) == "no_device_code"
+        )
+    return (
+        getattr(snapshot, "_scheduled_fault_read", None) is not None
+        and getattr(snapshot, "state", None) != "error"
+        and getattr(snapshot, "error_source", None) is None
+        and not getattr(snapshot, "_error_suppression_active", False)
+        and all(getattr(snapshot, key, None) in (None, -1) for key in (
+            "error_code", "raw_error_code", "realtime_error_code", "status_notice_code",
+        ))
+    )
+
+
+def scheduled_admission(
+    client: Any, snapshot: Any, permission: Callable[[], bool] | None,
+) -> Callable[[], bool] | None:
+    """Revalidate the same A1 read after map selection and cloud login."""
+    token = getattr(snapshot, "_scheduled_fault_read", None)
+    if token is None:
+        return permission
+    device = client._device
+
+    def admitted() -> bool:
+        if permission is not None and not permission():
+            return False
+        if (
+            device is None or client._device is not device or client._closing
+            or not device._state_lock.acquire(blocking=False)
+        ):
+            return False
+        try:
+            evidence = device._fresh_task_state
+            return bool(
+                device._ready and device.cloud_connected
+                and isinstance(evidence, Mapping)
+                and token == (
+                    evidence.get("read_generation"),
+                    evidence.get("requested_monotonic"),
+                )
+                and device.data.get(DreameMowerProperty.ERROR.value) in (None, -1)
+                and fresh_fault_clear(device, snapshot, evidence)
+            )
+        finally:
+            device._state_lock.release()
+
+    return admitted
 
 
 def scheduled_start_block_reason(
@@ -34,7 +137,7 @@ def scheduled_start_block_reason(
         or getattr(snapshot, "task_resumable", None) is not True
     ):
         return "owned_paused_task_unknown"
-    if getattr(snapshot, "error_code", None) != 0:
+    if not scheduled_fault_clear(snapshot):
         return "fault_or_unknown_fault_state"
     if getattr(snapshot, "child_lock", None) is True:
         return "child_lock_enabled"
