@@ -379,7 +379,11 @@ class _DreameMowerDeviceStateMixin(_DreameMowerDeviceContext):
                     if last_fault_at is not None and observed_at < last_fault_at:
                         # An older reply must not replace a newer announcement.
                         continue
-                    if not lidax_clear_error(value):
+                    if not lidax_clear_error(value) or (
+                        value == 0
+                        and getattr(getattr(self, "info", None), "model", None)
+                        in {"dreame.mower.g2540d", "g2540d"}
+                    ):
                         # A repeated code is new evidence even when it is unchanged.
                         self._error_observed_at = observed_at
                 if data_id in self._dirty_data:

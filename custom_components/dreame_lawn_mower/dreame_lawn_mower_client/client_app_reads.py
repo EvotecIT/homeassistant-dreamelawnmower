@@ -42,6 +42,7 @@ async def async_command_app_action(
     *,
     deadline: float,
     on_dispatch: Callable[[], None] | None = None,
+    on_send: Callable[[], None] | None = None,
     _cleanup: OwnedCleanup | None = None,
 ) -> Any:
     """Share device routing and RPC ownership without retrying mutations."""
@@ -55,6 +56,7 @@ async def async_command_app_action(
         deadline=deadline,
         command=True,
         on_dispatch=on_dispatch,
+        on_send=on_send,
         _cleanup=_cleanup,
     )
 
@@ -67,6 +69,7 @@ async def _async_app_action(
     strict_response: bool = False,
     command: bool = False,
     on_dispatch: Callable[[], None] | None = None,
+    on_send: Callable[[], None] | None = None,
     _cleanup: OwnedCleanup | None = None,
 ) -> Any:
     async def operation(device: Any, cloud: DreameCloudSession,
@@ -79,6 +82,7 @@ async def _async_app_action(
                 action,
                 deadline=deadline,
                 on_dispatch=on_dispatch,
+                on_send=on_send,
                 timeout=max(0.001, deadline - time.monotonic()),
             )
         return await cloud.async_read_app_action(

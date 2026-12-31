@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from .client_start_control import async_start_with_session_identity
 from .client_task_control import require_task_map_index
 from .exceptions import DreameLawnMowerCommandRejectedError
+from .schedule_start import scheduled_fault_clear
 
 if TYPE_CHECKING:
     from .client import DreameLawnMowerClient
@@ -52,7 +53,7 @@ async def async_control_owned_task(
     if not admission():
         raise DreameLawnMowerCommandRejectedError("Managed task permission was revoked")
     if command == "resume":
-        if snapshot.paused is not True or snapshot.error_code != 0:
+        if snapshot.paused is not True or not scheduled_fault_clear(snapshot):
             raise DreameLawnMowerCommandRejectedError(
                 "Only the confirmed paused task may resume"
             )

@@ -869,6 +869,8 @@ def test_unknown_numeric_code_uses_explicit_mower_error_state_as_fallback() -> N
 
 
 def test_model_overrides_prevent_cross_model_code_guesses() -> None:
+    assert mower_device_code_name(0, model="dreame.mower.g2540d") == "robot_lifted"
+    assert mower_fault_active(0, model="dreame.mower.g2540d") is True
     assert mower_device_code_name(0) == "no_device_code"
     assert mower_fault_active(0) is False
     assert (

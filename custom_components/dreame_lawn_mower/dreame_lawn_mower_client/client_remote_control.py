@@ -14,6 +14,7 @@ from .device_property_read import DRIVE_SAFETY_PROPERTIES, LidaxRemoteControlRea
 from .device_types import DreameMowerProperty
 from .exceptions import (
     DeviceException,
+    DreameLawnMowerCloudAPIError,
     DreameLawnMowerConnectionError,
     InvalidActionException,
     RemoteControlStateEvidenceError,
@@ -53,6 +54,7 @@ async def async_remote_control_step(
         "fault_evidence": "unknown",
         "dispatched": False,
         "delivery": "not_sent",
+        "transport": "cloud",
     }
 
     async def send(_cloud: DreameCloudSession) -> Any:
@@ -227,7 +229,19 @@ async def async_remote_control_step(
         if not check_only:
             raise
         return report
-    except DreameLawnMowerConnectionError:
+    except DreameLawnMowerConnectionError as error:
+        cause = error.__cause__
+        if isinstance(cause, DreameLawnMowerCloudAPIError):
+            report["cloud_code"] = cause.code
+            if cause.code == 80001:
+                report["reason"] = (
+                    "Cloud timeout after dispatch. Delivery is unconfirmed. "
+                    "Check the mower in person before sending another command."
+                    if report["dispatched"] else
+                    "Cloud timeout (80001). No remote control command was sent."
+                )
+                if not report["dispatched"] and not check_only:
+                    raise RemoteControlStateEvidenceError(report["reason"]) from error
         if not check_only:
             raise
         report.setdefault("reason", "Could not verify current mower state.")

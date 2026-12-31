@@ -394,6 +394,7 @@ class DreameCloudSession:
         self, did: str, host: str | None, request_id: int,
         siid: int, aiid: int, parameters: Any, *, deadline: float,
         on_dispatch: Callable[[], None] | None = None,
+        on_send: Callable[[], None] | None = None,
     ) -> Any:
         """Dispatch one mapped device action without replay after sending."""
         return await self._async_rpc(
@@ -402,6 +403,7 @@ class DreameCloudSession:
              "in": [] if parameters is None else parameters},
             timeout=max(0.001, deadline - time.monotonic()),
             deadline=deadline, command=True, on_dispatch=on_dispatch,
+            on_send=on_send,
         )
 
     async def async_command_device_property(
@@ -458,6 +460,7 @@ class DreameCloudSession:
         timeout: float = 20,
         deadline: float | None = None,
         on_dispatch: Callable[[], None] | None = None,
+        on_send: Callable[[], None] | None = None,
     ) -> Any:
         """Dispatch a mutation once; an uncertain reply must never replay it."""
         if action.get("m") not in {"a", "s"}:
@@ -472,6 +475,7 @@ class DreameCloudSession:
             deadline=deadline,
             command=True,
             on_dispatch=on_dispatch,
+            on_send=on_send,
         )
         out = result.get("out") if isinstance(result, Mapping) else None
         if isinstance(out, Sequence) and not isinstance(out, str | bytes | bytearray):

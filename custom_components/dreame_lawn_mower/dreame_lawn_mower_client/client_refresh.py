@@ -335,6 +335,8 @@ async def async_update_device(
                                 require_fresh_state=force_request_properties,
                                 video_read=video_read,
                                 remote_read=remote_read,
+                                requested_monotonic=requested_monotonic,
+                                read_generation=read_generation,
                                 received_monotonic=received_monotonic,
                             )
                         except (

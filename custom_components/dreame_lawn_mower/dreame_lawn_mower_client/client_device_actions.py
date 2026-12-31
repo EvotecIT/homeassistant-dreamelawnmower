@@ -213,6 +213,8 @@ async def async_run_device_plan(
                                 ):
                                     request.on_dispatch()
 
+                            # Admission can change while waiting for a connection.
+                            guarded = admission is not None
                             if isinstance(request, PropertyRequest):
                                 return await cloud.async_command_device_property(
                                     client._descriptor.did,
@@ -222,7 +224,8 @@ async def async_run_device_plan(
                                     request.piid,
                                     request.value,
                                     deadline=deadline,
-                                    on_dispatch=mark_dispatched,
+                                    on_dispatch=None if guarded else mark_dispatched,
+                                    on_send=mark_dispatched if guarded else None,
                                 )
                             return await cloud.async_command_device_action(
                                 client._descriptor.did,
@@ -232,7 +235,8 @@ async def async_run_device_plan(
                                 request.aiid,
                                 request.parameters,
                                 deadline=deadline,
-                                on_dispatch=mark_dispatched,
+                                on_dispatch=None if guarded else mark_dispatched,
+                                on_send=mark_dispatched if guarded else None,
                             )
 
                         response = await async_device_rpc(

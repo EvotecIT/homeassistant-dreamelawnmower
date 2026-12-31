@@ -43,16 +43,22 @@ def client_for(session, account_type="dreame"):
     return client
 
 
-def test_mowing_app_dispatch_obeys_permission_without_sending(monkeypatch):
+@pytest.mark.parametrize("during_connect", [False, True])
+def test_mowing_app_dispatch_obeys_permission_without_sending(
+    monkeypatch, during_connect,
+):
     from custom_components.dreame_lawn_mower.dreame_lawn_mower_client import (
         exceptions,
         mowing_tasks,
     )
     strings = cloud_strings("dreame")
     seen = []
+    logged_in = False
 
     async def handler(request):
+        nonlocal logged_in
         if request.path == strings[17]:
+            logged_in = True
             return web.json_response(login_response(strings))
         seen.append(await request.json())
         return web.json_response({"code": 0, "data": {"result": {"code": 0}}})
@@ -60,11 +66,21 @@ def test_mowing_app_dispatch_obeys_permission_without_sending(monkeypatch):
     async def scenario():
         async with server(monkeypatch, handler), ClientSession() as session:
             client = client_for(session)
+            allowed = during_connect
+            connect = session.connector.connect
+
+            async def revoke(*args, **kwargs):
+                nonlocal allowed
+                if logged_in:
+                    allowed = False
+                return await connect(*args, **kwargs)
+
+            monkeypatch.setattr(session.connector, "connect", revoke)
             try:
                 with pytest.raises(exceptions.MowingAdmissionRevokedError):
                     await client._async_call_mowing_task(
                         mowing_tasks.build_zone_mowing_request([7]),
-                        task_name="zone mowing", admission=lambda: False,
+                        task_name="zone mowing", admission=lambda: allowed,
                     )
                 assert seen == []
             finally:

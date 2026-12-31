@@ -29,6 +29,7 @@ from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device_types i
     DreameMowerStateOld,
 )
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.exceptions import (
+    DreameLawnMowerCloudAPIError,
     RemoteControlStateEvidenceError,
 )
 
@@ -470,6 +471,29 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
     asyncio.run(scenario())
 
 
+def test_drive_timeout_before_dispatch_does_not_claim_delivery():
+    async def scenario():
+        async with ClientSession() as session:
+            client = client_for(session)
+            device = configure(client)
+            error = DreameLawnMowerConnectionError("failed")
+            error.__cause__ = DreameLawnMowerCloudAPIError(80001)
+            client._async_update_device.side_effect = error
+            try:
+                with pytest.raises(
+                    RemoteControlStateEvidenceError, match="No remote control",
+                ):
+                    await client.async_remote_control_move_step(velocity=100)
+                assert client.last_drive_check["delivery"] == "not_sent"
+                assert not client.last_drive_check["dispatched"]
+                assert client.last_drive_check["cloud_code"] == 80001
+                assert not device._remote_control
+            finally:
+                await client.async_close()
+
+    asyncio.run(scenario())
+
+
 def configure(client, *, blocked=False, refresh_error=False):
     device = client._device
     client._async_update_device = AsyncMock(
@@ -536,6 +560,12 @@ def test_remote_native_property(monkeypatch, account, case):
                     0 if case in {"unsafe", "refresh_failed", "replaced"} else 1)
                 assert client._async_update_device.await_count == (0 if stop else 1)
                 assert state._remote_control == bool(requests)
+                if case == "rejected":
+                    report = client.last_drive_check
+                    assert report["transport"] == "cloud"
+                    assert report["cloud_code"] == 80001
+                    assert report["dispatched"] and report["delivery"] == "unconfirmed"
+                    assert "after dispatch" in report["reason"]
                 assert not client._cloud_read_tasks
             finally:
                 await client.async_close()

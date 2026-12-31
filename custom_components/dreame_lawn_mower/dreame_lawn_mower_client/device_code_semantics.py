@@ -346,6 +346,11 @@ def mower_device_code_definition(
 
     normalized_model = str(model or "").strip().casefold()
     family = dreame_model_family(model)
+    if code == 0 and normalized_model in {"dreame.mower.g2540d", "g2540d"}:
+        # A1 Pro 2000 uses the g2422 catalog in both IoT and heartbeat data.
+        return MowerDeviceCodeDefinition(
+            name="robot_lifted", tier=MowerDeviceCodeTier.ERROR,
+        )
     if family in {"g2408", "g2568"}:
         definition = _A2_DEVICE_CODE_OVERRIDES.get(code)
         if definition is not None:

@@ -76,7 +76,10 @@ confirmed models can continue mowing with a person-detection notice, while a
 paused A3 retains its hard-fault behavior. A camera UI flag does not expand that
 field-confirmed policy to every model.
 
-The existing exact A1/A1 Pro code meanings remain unchanged. In particular,
+The A1 Pro 2000 (`g2540d`) uses code 0 for a lifted mower in both the IoT
+and heartbeat tables in build 983. Its 20-byte heartbeat reports codes in
+bytes 1 through 10, with the low bit of byte 1 representing code 0.
+Other A1/A1 Pro code meanings remain unchanged. In particular,
 the existing interpretations of 19, 73, 53 and 70 differ from these app tables.
 The available evidence does not identify a firmware transition, so extending
 those interpretations to every A1 Pro suffix would be a guess. Family naming

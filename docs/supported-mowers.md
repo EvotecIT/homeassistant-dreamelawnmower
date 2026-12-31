@@ -77,6 +77,11 @@ operations behind clear boundaries:
   notes remain best-effort. The former public debug/manual OTA catalog is
   disabled because its source is no longer trusted; diagnostics use authenticated
   vendor firmware checks and mower-reported OTA state.
+- On the A1 Pro 2000 (`dreame.mower.g2540d`), a scheduled start can proceed
+  when the mower omits property `2.2` if a fresh 20-byte status frame confirms
+  the observed fully charged, idle dock state with no device codes. An empty
+  error label alone cannot authorize a start. Code 0 means the mower is lifted.
+  A new fault, changed connection or expired reading cancels the start.
 - Manual driving remains a supervised diagnostic action with strict mower-state
   and battery guards. **Manual Drive Safe** describes the last snapshot.
   Before moving a MOVA LiDAX Ultra 1200, the integration checks fault
@@ -85,7 +90,9 @@ operations behind clear boundaries:
   during the same check, as the vendor app does. Any reported code blocks
   movement. Without a current frame it requests `2.2` once more, and a missing,
   failed or ambiguous result blocks movement. The integration never retries the
-  movement command.
+  movement command. When cloud error 80001 occurs, the last drive check in
+  diagnostics distinguishes a timeout before dispatch from unconfirmed
+  delivery after dispatch. Check the mower in person before trying again.
 - On the LiDAX Ultra 1200, a fault announced through `2.2` clears once a newer
   status frame no longer reports it or any other fault. The mower doesn't announce that a fault
   has cleared.

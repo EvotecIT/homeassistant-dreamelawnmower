@@ -76,6 +76,7 @@ from .runtime_state import (
     needs_docked_task_evidence,
     snapshot_with_heartbeat_task_state,
 )
+from .schedule_start import fresh_fault_clear
 
 if TYPE_CHECKING:
     from .device import DreameMowerDevice
@@ -354,6 +355,13 @@ class _DreameLawnMowerClientCoreMixin(_DreameLawnMowerClientTransport):
                         "Fresh mower task state was not acquired."
                     )
                 heartbeat = evidence.get("heartbeat")
+                snapshot = replace(
+                    snapshot,
+                    _scheduled_fault_read=(
+                        (evidence["read_generation"], evidence["requested_monotonic"])
+                        if fresh_fault_clear(device, snapshot, evidence) else None
+                    ),
+                )
                 if isinstance(heartbeat, Mapping):
                     status_blob = decode_mower_status_blob(
                         heartbeat.get("value"),

@@ -535,6 +535,9 @@ class DreameLawnMowerSnapshot:
     )
     raw_error_code: int | None = None
     realtime_error_code: int | None = None
+    _scheduled_fault_read: tuple[int, float] | None = field(
+        default=None, repr=False, compare=False,
+    )
     _error_suppression_active: bool = field(
         default=False,
         repr=False,
