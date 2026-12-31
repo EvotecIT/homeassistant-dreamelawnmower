@@ -29,7 +29,6 @@ from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.device_types i
     DreameMowerStateOld,
 )
 from custom_components.dreame_lawn_mower.dreame_lawn_mower_client.exceptions import (
-    DreameLawnMowerCloudAPIError,
     RemoteControlStateEvidenceError,
 )
 
@@ -471,14 +470,33 @@ def test_lidax_manual_drive_requires_fresh_safe_state(monkeypatch, case):
     asyncio.run(scenario())
 
 
-def test_drive_timeout_before_dispatch_does_not_claim_delivery():
+def test_drive_timeout_before_dispatch_does_not_claim_delivery(monkeypatch):
+    strings = cloud_strings("mova")
+    methods = []
+
+    async def handler(request):
+        if request.path == strings[17]:
+            return web.json_response(login_response(strings))
+        methods.append((await request.json())["data"]["method"])
+        return web.json_response({"code": 80001})
+
     async def scenario():
-        async with ClientSession() as session:
-            client = client_for(session)
-            device = configure(client)
-            error = DreameLawnMowerConnectionError("failed")
-            error.__cause__ = DreameLawnMowerCloudAPIError(80001)
-            client._async_update_device.side_effect = error
+        for attr in ("cloud_connected", "device_connected"):
+            monkeypatch.setattr(DreameMowerDevice, attr, property(lambda _: True))
+        async with server(monkeypatch, handler), ClientSession() as session:
+            client = DreameLawnMowerClient(
+                **{**OPTIONS, "account_type": "mova"},
+                descriptor=DreameLawnMowerDescriptor(
+                    did="42", name="Garden", model="mova.mower.g2529d",
+                    display_model="LiDAX Ultra", account_type="mova", country="eu",
+                ), session=session,
+            )
+            device = client._ensure_device()
+            device._protocol.cloud._host = "host"
+            device._ready = True
+            device.available = True
+            device._last_settings_request = time.time()
+            device.data[DreameMowerProperty.STATE.value] = DreameMowerState.PAUSED
             try:
                 with pytest.raises(
                     RemoteControlStateEvidenceError, match="No remote control",
@@ -487,6 +505,7 @@ def test_drive_timeout_before_dispatch_does_not_claim_delivery():
                 assert client.last_drive_check["delivery"] == "not_sent"
                 assert not client.last_drive_check["dispatched"]
                 assert client.last_drive_check["cloud_code"] == 80001
+                assert methods == ["get_properties"]
                 assert not device._remote_control
             finally:
                 await client.async_close()

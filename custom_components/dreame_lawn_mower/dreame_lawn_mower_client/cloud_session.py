@@ -378,6 +378,7 @@ class DreameCloudSession:
         *,
         timeout: float = 20,
         deadline: float | None = None,
+        strict_response: bool = False,
     ) -> Any:
         """Send only a property-read RPC; the device owner supplies its request ID."""
         return await self._async_rpc(
@@ -388,6 +389,7 @@ class DreameCloudSession:
             [dict(row) for row in properties],
             timeout=timeout,
             deadline=deadline,
+            strict_response=strict_response,
         )
 
     async def async_command_device_action(

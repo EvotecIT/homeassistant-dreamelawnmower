@@ -610,6 +610,7 @@ def apply_device_property_response_plan(
             remote_read.has_task_evidence = True
         return (yield from device._handle_properties_plan(
             results, received_at=received_at, observed_monotonic=received_monotonic,
+            authoritative_batch=True,
         ))
     return (yield from device._handle_properties_plan(
         results, observed_monotonic=received_monotonic,

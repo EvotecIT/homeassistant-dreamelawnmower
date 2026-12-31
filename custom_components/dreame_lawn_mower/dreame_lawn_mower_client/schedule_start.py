@@ -22,6 +22,7 @@ def fresh_fault_clear(device: Any, snapshot: Any, evidence: Mapping[str, Any]) -
         or type(evidence.get("read_generation")) is not int
         or getattr(device, "_mqtt_generation", None) != evidence.get("read_generation")
         or (getattr(device, "_error_observed_at", None) or 0) >= started
+        or (getattr(device, "_task_announcement_at", None) or 0) >= started
         or (pending is not None and pending())
     ):
         return False

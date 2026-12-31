@@ -326,7 +326,7 @@ def test_fresh_start_checks_permission_after_task_control_wait(monkeypatch):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("stage", ["map", "login", "connect", "clear"])
+@pytest.mark.parametrize("stage", ["map", "login", "connect", "state", "clear"])
 def test_a1_lift_during_scheduled_start_prevents_dispatch(monkeypatch, stage):
     from dataclasses import replace
 
@@ -356,8 +356,13 @@ def test_a1_lift_during_scheduled_start_prevents_dispatch(monkeypatch, stage):
 
         async with server(monkeypatch, handler), ClientSession() as session:
             client = client_for(session)
-            configure_start(client)
+            fake, _, _ = configure_start(client)
             device = client._device
+            # The start plan updates local state before the final send guard.
+            fake.capability.new_state = True
+            fake._update_status = device._update_status
+            device._property_update_callback = {}
+            device._property_changed = lambda: None
             device._ready = True
             monkeypatch.setattr(
                 type(device), "cloud_connected", property(lambda _: True),
@@ -390,6 +395,12 @@ def test_a1_lift_during_scheduled_start_prevents_dispatch(monkeypatch, stage):
             connect = session.connector.connect
 
             async def connect_after_lift(*args, **kwargs):
+                if logged_in and stage == "state":
+                    await asyncio.to_thread(device._message_callback, {
+                        "method": "properties_changed",
+                        "params": [{"siid": 2, "piid": 1, "value": 4}],
+                    })
+                    assert device._task_announcement_at is not None
                 if logged_in and stage == "connect":
                     device.data[DreameMowerProperty.ERROR.value] = 0
                 return await connect(*args, **kwargs)
@@ -399,6 +410,7 @@ def test_a1_lift_during_scheduled_start_prevents_dispatch(monkeypatch, stage):
                 operation = client.async_start_fresh_mowing(expected_map_index=2)
                 if stage == "clear":
                     await operation
+                    assert device._task_state_changed_at is not None
                     assert len(requests) == 1
                 else:
                     with pytest.raises(exceptions.MowingAdmissionRevokedError):
