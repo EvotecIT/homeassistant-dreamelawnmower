@@ -18,6 +18,7 @@ from .dreame_lawn_mower_client.app_protocol import (
     mower_realtime_property_name,
 )
 from .dreame_lawn_mower_client.device_code_guidance import mower_device_code_context
+from .dreame_lawn_mower_client.device_code_observations import device_code_observations
 from .dreame_lawn_mower_client.map_probe import MAP_CANDIDATE_TERMS
 from .dreame_lawn_mower_client.model_identity import descriptor_identity_summary
 from .dreame_lawn_mower_client.models import (
@@ -26,7 +27,7 @@ from .dreame_lawn_mower_client.models import (
     remote_control_state_safe,
 )
 
-DIAGNOSTIC_SCHEMA_VERSION = 12
+DIAGNOSTIC_SCHEMA_VERSION = 13
 UNKNOWN_REALTIME_PREFIX = "UNKNOWN_REALTIME_"
 
 REDACT_KEYS = {
@@ -637,6 +638,7 @@ def _collect_triage_summary(
         "schema_version": DIAGNOSTIC_SCHEMA_VERSION,
         "known_model": identity["recognized"],
         "model_identity": identity,
+        "device_code_observations": device_code_observations(snapshot, device),
         "device_code_context": {
             "error": mower_device_code_context(
                 getattr(snapshot, "error_code", None),

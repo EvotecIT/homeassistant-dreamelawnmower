@@ -41,6 +41,9 @@ def test_downloaded_diagnostics_combines_report_entities_and_recent_events(
         state_name="mowing",
         activity="mowing",
         capabilities=("camera_streaming",),
+        firmware_version="4.3.6_0625",
+        raw_error_code=25,
+        realtime_error_code=80,
         raw_attributes={},
     )
     device = SimpleNamespace(
@@ -49,7 +52,9 @@ def test_downloaded_diagnostics_combines_report_entities_and_recent_events(
         host=None,
         token=None,
         unknown_properties={},
-        realtime_properties={},
+        realtime_properties={
+            "1.1": {"value": [206, 0, 0, 0, 2, *([0] * 14), 206]},
+        },
         last_realtime_message=None,
         status=None,
         capability=None,
@@ -172,7 +177,17 @@ def test_downloaded_diagnostics_combines_report_entities_and_recent_events(
     assert payload["coordinator"]["has_snapshot"] is True
     assert payload["coordinator"]["last_update_success"] is False
     assert payload["coordinator"]["last_exception_type"] == "TimeoutError"
-    assert payload["diagnostic_schema_version"] == 12
+    assert payload["diagnostic_schema_version"] == 13
+    evidence = payload["triage"]["device_code_observations"]
+    assert evidence["firmware"] == "4.3.6_0625"
+    assert evidence["heartbeat_bits"] == [25]
+    startup, cooling = evidence["observations"]
+    assert startup["channels"] == ["raw_2.2", "heartbeat_1.1"]
+    assert startup["possible_meanings"] == [
+        "map_file_damaged", "robot_startup_abnormality",
+    ]
+    assert cooling["channels"] == ["realtime_2.2"]
+    assert cooling["app_evidence"][0]["symbol"] == "INFO_LIDAR_COOLING"
     assert payload["report_context"]["integration_version"] == "0.3.0"
     assert payload["report_context"]["home_assistant"]["arch"] == "aarch64"
     assert "user" not in payload["report_context"]["home_assistant"]

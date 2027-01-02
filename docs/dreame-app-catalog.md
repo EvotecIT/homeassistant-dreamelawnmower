@@ -43,6 +43,57 @@ then confirm the raw ID through cloud/device metadata.
 
 ## Code selection and compatibility
 
+### Reading a diagnostics download
+
+Schema 13 adds `triage.device_code_observations`. Start with the raw model in
+`triage.model_identity`, the firmware and the list of observations. Each numeric
+code appears once with every channel where it was seen. A cached `raw_2.2`
+reading, a `realtime_2.2` announcement, a suppressed reading and a
+`heartbeat_1.1` bit can disagree. These are historical observations. They
+cannot establish whether a fault is active or whether starting is safe.
+
+`heartbeat_bits` is null for a missing or unsupported frame and an empty
+list for a recognized frame with no bits set. Bit 79 remains visible even
+though its meaning is unknown. The standard ten-byte field ends at 79.
+For recognized 22-byte A3 idle frames, bytes 19 and 20 (zero-based) extend
+the field to 95. This allows code 80 to appear in an A3 heartbeat.
+The numerical property value zero and bit zero should be compared with the
+app and firmware for that model before drawing conclusions.
+
+`registry_name` and `registry_tier` describe the integration's existing
+classification. `app_evidence` lists matching identifiers, plugin builds and
+tables. A table name describes the catalog lookup, independently of the
+channel on which HA saw the code. A `FAULT_` prefix alone never changes
+severity. An empty evidence list means no verified app entry is available.
+
+| Family selected by Dreamehome | Fault table | Codes seen across builds 911, 920, 926, 977, 978 and 983 |
+| --- | --- | --- |
+| p2255 | p2255 | 0–73, 75–77, 80 |
+| g2422, g2540 | g2422 | 0–73, 75–77, 80 |
+| g2408, g2568 | respective A2 tables | 0–77, 80 |
+| g2541, q2501 | respective A3 Pro and A3 tables | 0–77, 80 |
+| g2566 | g2566 | 0–78, 80 |
+
+Only builds 977, 978 and 983 contain 80 (LiDAR cooling). The A1 tables
+use a boundary alert for 44 where the other tables describe a stop.
+The g2566 table labels patrol completion (74) as information and adds
+low-light return (78). The first five builds disagree with 983 on code 25
+across all seven tables. A plugin build number cannot identify device firmware.
+
+### MOVA coverage
+
+For MOVA, `exact_mova_override` identifies an existing model-specific
+interpretation. The LiDAX g2529c, g2529f and g2584a overrides cover 0, 55
+and 74–77. VIAX g2583 has a separate override for 78. Other codes and
+variants, including the 600 and 1000, retain the shared registry. The
+[MOVAhome evidence for g2529c](https://github.com/EvotecIT/homeassistant-dreamelawnmower/pull/267)
+identifies 74–77 without a build or table breakdown, so those lists are empty.
+The Dreamehome fallback for unnamed profiles such as g2420, g2529 and g2538
+does not establish the corresponding MOVAhome catalog. A matching suffix or
+retail name alone is insufficient to assign another model's meanings.
+
+### Family differences
+
 The app selects each family's current fault table, then looks up a code in this
 order: IoT, heartbeat, legacy fallback. `g2540` shares `g2422`'s fault-table
 selection. The A3 and A3 Pro tables differ even when delivered in the same bundle.
