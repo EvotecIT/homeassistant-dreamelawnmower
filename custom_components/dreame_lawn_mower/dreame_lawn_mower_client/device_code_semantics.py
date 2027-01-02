@@ -323,6 +323,15 @@ _MOVA_MODELS: Final[frozenset[str]] = frozenset(
 _VIAX_500_MODELS: Final[frozenset[str]] = frozenset({"mova.mower.g2583", "g2583"})
 
 
+def has_mova_code_override(code: int, model: str | None) -> bool:
+    """Distinguish exact MOVA evidence from a shared registry fallback."""
+    token = str(model or "").strip().casefold()
+    return (
+        token in _MOVA_MODELS and code in _MOVA_DEVICE_CODE_OVERRIDES
+        or token in _VIAX_500_MODELS and code in _VIAX_500_DEVICE_CODE_OVERRIDES
+    )
+
+
 def mower_device_code(value: object) -> int | None:
     """Return a numeric mower device code when the value is valid."""
     if value is None:

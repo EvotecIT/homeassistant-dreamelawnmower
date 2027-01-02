@@ -164,7 +164,7 @@ def test_build_debug_payload_redacts_sensitive_fields() -> None:
         device=device,
     )
 
-    assert payload["diagnostic_schema_version"] == 12
+    assert payload["diagnostic_schema_version"] == 13
     assert payload["entry"]["username"] == "**REDACTED**"
     assert payload["entry"]["password"] == "**REDACTED**"
     assert payload["entry"]["token"] == "**REDACTED**"
@@ -272,7 +272,13 @@ def test_build_debug_payload_redacts_sensitive_fields() -> None:
     }
     assert payload["state_reconciliation"]["warnings"] == []
     assert payload["triage"] == {
-        "schema_version": 12,
+        "schema_version": 13,
+        "device_code_observations": {
+            "app_catalog": "g2408",
+            "firmware": "4.3.6_0320",
+            "heartbeat_bits": None,
+            "observations": [],
+        },
         "known_model": True,
         "device_code_context": {"error": None, "notice": None},
         "model_identity": {
@@ -528,7 +534,7 @@ def test_build_debug_payload_highlights_state_disagreements() -> None:
         "raw_mower_state_looks_docked_but_raw_docked_false",
         "raw_mower_state_differs_from_state_name",
     ]
-    assert payload["triage"]["schema_version"] == 12
+    assert payload["triage"]["schema_version"] == 13
     assert payload["triage"]["error"] == {
         "active": True,
         "code": 73,
